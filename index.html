@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="sepia">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>本地电子有声书阅读器 · Audiobook &amp; EPUB Reader</title>
+  <link rel="stylesheet" href="css/variables.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/reader.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ==================== 左侧边栏：书籍信息 / 目录 / 全文搜索 / 书签 ==================== -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-book-header">
+        <div class="book-cover-thumb" id="bookCoverThumb">📖</div>
+        <div class="book-meta">
+          <div class="book-title" id="bookTitle">未加载书籍</div>
+          <div class="book-author" id="bookAuthor">支持 EPUB 电子书与有声书目录</div>
+        </div>
+      </div>
+
+      <div class="sidebar-import-bar">
+        <button class="btn btn-primary" id="btnOpenEpub" title="打开 .epub 电子书、.m4b 有声书或单集音频+字幕文件">📖 打开文件</button>
+        <button class="btn" id="btnOpenFolder" title="打开包含音频与字幕的有声书文件夹">🎧 打开目录</button>
+      </div>
+
+      <!-- 隐藏文件选择器 -->
+      <input
+        type="file"
+        id="inputEpub"
+        accept=".epub,.m4b,.m4a,.mp3,.flac,.wav,.ogg,.opus,.aac,.srt,.vtt,.lrc,.txt"
+        multiple
+        hidden
+      />
+      <input type="file" id="inputFolder" webkitdirectory multiple hidden />
+      <input
+        type="file"
+        id="inputAttachFiles"
+        accept=".m4b,.m4a,.mp3,.flac,.wav,.ogg,.opus,.aac,.srt,.vtt,.lrc,.txt"
+        multiple
+        hidden
+      />
+      <input type="file" id="inputAttachFolder" webkitdirectory multiple hidden />
+
+      <div class="sidebar-tabs">
+        <button class="sidebar-tab active" data-tab="toc">目录</button>
+        <button class="sidebar-tab" data-tab="search">全文搜索</button>
+        <button class="sidebar-tab" data-tab="bookmarks">书签</button>
+      </div>
+
+      <div class="sidebar-panel active" id="panelToc">
+        <div id="tocList"></div>
+      </div>
+
+      <div class="sidebar-panel" id="panelSearch">
+        <div class="search-box-wrap">
+          <input
+            type="search"
+            class="search-input"
+            id="searchInput"
+            placeholder="搜索全书章节或全部台词..."
+          />
+          <div class="search-stats" id="searchStats"></div>
+        </div>
+        <div id="searchResults"></div>
+      </div>
+
+      <div class="sidebar-panel" id="panelBookmarks">
+        <div id="bookmarkList"></div>
+      </div>
+    </aside>
+
+    <!-- ==================== 右侧主舞台：顶栏 + 书页阅读区 + 底部播放栏 ==================== -->
+    <main class="main-stage no-audio" id="mainStage">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn-icon" id="btnToggleSidebar" title="收起/展开目录侧栏">☰</button>
+          <span class="topbar-chapter-title" id="topbarChapterTitle">电子有声书阅读器</span>
+        </div>
+
+        <div class="topbar-right">
+          <button
+            class="btn"
+            id="btnAttachAudioFiles"
+            style="display: none"
+            title="为当前 EPUB 选择单个或多个 .m4b / 音频 + 字幕文件"
+          >
+            ♪ 关联音频文件
+          </button>
+
+          <button
+            class="btn"
+            id="btnAttachAudio"
+            style="display: none"
+            title="为当前 EPUB 导入配套有声书音频及字幕文件夹（自动对齐原文）"
+          >
+            📁 关联音频目录
+          </button>
+
+          <select
+            class="track-bind-select"
+            id="trackBindSelect"
+            style="display: none"
+            title="查看或手动切换当前章节关联的音轨"
+          ></select>
+
+          <button class="btn-icon" id="btnQuickSearch" title="全书搜索 (Ctrl+F)">🔍</button>
+          <button class="btn-icon" id="btnBookmarkCurrent" title="收藏当前朗读句/段落为书签 (快捷键 B)">★ 书签</button>
+          <button class="btn-icon" id="btnToggleEditor" title="打开/收起字幕与时间轴实时校对台 (快捷键 E)">✎ 校对字幕</button>
+          <button class="btn-icon" id="btnSettingsToggle" title="阅读主题、字号与排版设置">Aa 排版</button>
+        </div>
+      </header>
+
+      <!-- 阅读排版设置弹窗 -->
+      <div class="settings-popover" id="settingsPopover">
+        <div class="setting-row">
+          <span class="setting-label">阅读主题</span>
+          <div class="segmented-group">
+            <button class="segmented-btn active" data-set-theme="sepia">羊皮纸</button>
+            <button class="segmented-btn" data-set-theme="light">日间白</button>
+            <button class="segmented-btn" data-set-theme="dark">夜间黑</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-label">正文字体</span>
+          <div class="segmented-group">
+            <button class="segmented-btn active" data-set-font="serif">明朝/衬线</button>
+            <button class="segmented-btn" data-set-font="sans">黑体/无衬线</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-label">字号大小</span>
+          <div style="display: inline-flex; align-items: center; gap: 8px">
+            <button class="btn" id="btnFontSmaller" style="padding: 3px 10px">A-</button>
+            <span id="lblFontSize" style="min-width: 38px; text-align: center; font-weight: 600">19px</span>
+            <button class="btn" id="btnFontLarger" style="padding: 3px 10px">A+</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-label">段落行距</span>
+          <div class="segmented-group">
+            <button class="segmented-btn" data-set-lh="1.65">紧凑</button>
+            <button class="segmented-btn active" data-set-lh="1.95">舒适</button>
+            <button class="segmented-btn" data-set-lh="2.25">宽松</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-label">书页宽度</span>
+          <div class="segmented-group">
+            <button class="segmented-btn" data-set-width="620">窄</button>
+            <button class="segmented-btn active" data-set-width="740">标准</button>
+            <button class="segmented-btn" data-set-width="900">宽</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-label">字幕排版</span>
+          <div class="segmented-group">
+            <button class="segmented-btn active" data-set-view="paragraph" title="自动合并为自然书本段落">书本段落</button>
+            <button class="segmented-btn" data-set-view="lines" title="每句独立成行并显示时间">逐行台本</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <label class="setting-label" for="chkShowTimestamps">逐行模式显示时间戳</label>
+          <input type="checkbox" id="chkShowTimestamps" checked />
+        </div>
+
+        <div class="setting-row">
+          <label class="setting-label" for="chkMaskSubtext">双语次行毛玻璃遮罩</label>
+          <input type="checkbox" id="chkMaskSubtext" />
+        </div>
+      </div>
+
+      <!-- 中央书页滚动区 -->
+      <div class="reader-scroll" id="readerScroll">
+        <article class="book-page" id="bookPage"></article>
+      </div>
+
+      <!-- 手动翻看上下文后浮现的定位按钮 -->
+      <button class="floating-follow-btn" id="btnFollowCurrent">
+        ⌖ 回到当前朗读句
+      </button>
+
+      <!-- 底部实时字幕/歌词（SRT / LRC）校对与毫秒打轴工作台 -->
+      <section class="editor-dock" id="subtitleEditorDock">
+        <div class="editor-toolbar">
+          <div class="editor-toolbar-left">
+            <span class="editor-title-badge">✎ 字幕实时校对</span>
+            <span class="badge" id="edCuePosLabel">#0 / 0</span>
+            <span class="editor-dirty-status" id="edDirtyStatus"></span>
+          </div>
+          <div class="editor-toolbar-right">
+            <select class="small-select" id="edSaveFormat" title="选择保存的目标字幕格式">
+              <option value="srt">保存为 .srt</option>
+              <option value="lrc">保存为 .lrc</option>
+            </select>
+            <label style="font-size: 12px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer" title="保存时同时更新同目录下的 .srt 和 .lrc">
+              <input type="checkbox" id="edChkSyncBoth" />
+              同步双格式
+            </label>
+            <button class="btn" id="edBtnRealign" style="padding: 4px 9px" title="用修改后的字幕重新对齐当前 EPUB 章节">⚡ 重新对齐</button>
+            <button class="btn btn-primary" id="edBtnSaveFile" style="padding: 4px 11px" title="直接写回本地字幕文件 (Ctrl+S)">💾 保存文件 (Ctrl+S)</button>
+            <button class="btn-icon" id="edBtnClose" title="收起校对面板">✕</button>
+          </div>
+        </div>
+
+        <div class="editor-body">
+          <div class="editor-cue-list" id="edCueList"></div>
+
+          <div class="editor-form">
+            <div class="editor-row">
+              <textarea
+                class="editor-textarea"
+                id="edCueText"
+                placeholder="在此直接修正识别错误的台词文本（按 Enter 确认并跳到下一句，Shift+Enter 换行）..."
+              ></textarea>
+              <div style="display: flex; flex-direction: column; gap: 5px">
+                <input
+                  type="text"
+                  class="editor-subinput"
+                  id="edCueSubText"
+                  placeholder="双语次行 / 译文（可选）"
+                />
+                <button
+                  class="mini-btn"
+                  id="edBtnFillSelection"
+                  title="先在上方电子书正文中用鼠标划选正确原文，点击此按钮即可一键覆盖 Whisper 识别错字"
+                >
+                  📋 填入书页划选原文
+                </button>
+              </div>
+            </div>
+
+            <div class="editor-row">
+              <div class="time-edit-group">
+                <span class="time-edit-label">开始</span>
+                <button class="mini-btn" data-nudge-target="start" data-nudge-delta="-0.5">-0.5</button>
+                <button class="mini-btn" data-nudge-target="start" data-nudge-delta="-0.1">-0.1</button>
+                <input type="text" class="editor-time-input" id="edStartInput" value="00:00.00" />
+                <button class="mini-btn" data-nudge-target="start" data-nudge-delta="0.1">+0.1</button>
+                <button class="mini-btn" data-nudge-target="start" data-nudge-delta="0.5">+0.5</button>
+                <button class="mini-btn" id="edBtnGrabStart" title="将当前音频播放进度秒数设为本句开始时间">⏱ 抓当前秒</button>
+              </div>
+
+              <div class="time-edit-group">
+                <span class="time-edit-label">结束</span>
+                <button class="mini-btn" data-nudge-target="end" data-nudge-delta="-0.5">-0.5</button>
+                <button class="mini-btn" data-nudge-target="end" data-nudge-delta="-0.1">-0.1</button>
+                <input type="text" class="editor-time-input" id="edEndInput" value="00:02.00" />
+                <button class="mini-btn" data-nudge-target="end" data-nudge-delta="0.1">+0.1</button>
+                <button class="mini-btn" data-nudge-target="end" data-nudge-delta="0.5">+0.5</button>
+                <button class="mini-btn" id="edBtnGrabEnd" title="将当前音频播放进度秒数设为本句结束时间">⏱ 抓当前秒</button>
+              </div>
+
+              <button class="mini-btn" id="edBtnAudition" style="font-weight: 600" title="从本句开始时间试听到结束时间自动暂停">▶ 试听本句</button>
+            </div>
+
+            <div class="editor-row">
+              <button class="mini-btn" id="edBtnMergeNext" title="将本句与下一句合并为一句">🔗 合并下句</button>
+              <button class="mini-btn" id="edBtnSplit" title="在上方输入框光标位置拆分为两句（自动按音频指针或字数切分时间）">✂ 光标处拆分</button>
+              <button class="mini-btn" id="edBtnInsertAfter" title="在本句之后插入一条新字幕">➕ 后插新句</button>
+              <button class="mini-btn" id="edBtnDelete" title="删除当前字幕条（如静音幻觉噪声）">🗑 删除本句</button>
+              <button class="mini-btn" id="edBtnShiftSubsequent" title="将从本句开始往后的所有字幕统一提前或延后指定秒数">⏩ 后续批量平移</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 底部有声同步控制栏（纯无音频电子书模式下自动隐藏） -->
+      <footer class="playerbar" id="playerBar">
+        <div class="player-progress-row">
+          <span class="time-label" id="lblTimeCurrent">00:00</span>
+          <input
+            type="range"
+            class="progress-slider"
+            id="sliderProgress"
+            min="0"
+            max="1000"
+            value="0"
+          />
+          <span class="time-label right" id="lblTimeTotal">00:00</span>
+        </div>
+
+        <div class="player-controls-row">
+          <div class="controls-left">
+            <span class="now-playing-track" id="lblNowPlaying"></span>
+          </div>
+
+          <div class="controls-center">
+            <button class="btn-icon" id="btnPrevChapter" title="上一章 ([)">⏮</button>
+            <button class="btn-icon" id="btnPrevSentence" title="上一句 (↑)">⏪ 上句</button>
+            <button class="play-toggle-btn" id="btnPlayToggle" title="播放 / 暂停 (Space)">▶</button>
+            <button class="btn-icon" id="btnNextSentence" title="下一句 (↓)">下句 ⏩</button>
+            <button class="btn-icon" id="btnNextChapter" title="下一章 (])">⏭</button>
+          </div>
+
+          <div class="controls-right">
+            <button
+              class="btn-icon"
+              id="btnLoopSentence"
+              title="单句无限循环 (快捷键 R)"
+            >
+              🔂 单句循环
+            </button>
+
+            <select class="small-select" id="selPlaybackRate" title="播放倍速">
+              <option value="0.75">0.75x</option>
+              <option value="1">1.0x</option>
+              <option value="1.25">1.25x</option>
+              <option value="1.5">1.5x</option>
+              <option value="1.75">1.75x</option>
+              <option value="2">2.0x</option>
+            </select>
+
+            <div style="display: inline-flex; align-items: center; gap: 2px" title="字幕同步偏移微调">
+              <button class="btn-icon" id="btnOffsetMinus" style="padding: 3px 6px">-0.1s</button>
+              <span class="offset-pill" id="lblOffsetVal">0.0s</span>
+              <button class="btn-icon" id="btnOffsetPlus" style="padding: 3px 6px">+0.1s</button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- 拖拽导入提示遮罩 -->
+  <div class="drop-overlay" id="dropOverlay">
+    <div class="drop-box">
+      松开鼠标即可打开<br />
+      <small style="opacity: 0.85; font-size: 13px">支持 .epub 电子书 或 含音频/字幕的有声书文件夹</small>
+    </div>
+  </div>
+
+  <!-- 按依赖顺序加载模块化脚本（免打包支持 file:// 直接双击运行与按 F5 热改） -->
+  <script defer src="js/core/storage.js"></script>
+  <script defer src="js/core/player.js"></script>
+  <script defer src="js/core/search.js"></script>
+  <script defer src="js/parsers/zip.js"></script>
+  <script defer src="js/parsers/epub-parser.js"></script>
+  <script defer src="js/parsers/m4b-parser.js"></script>
+  <script defer src="js/parsers/subtitle-parser.js"></script>
+  <script defer src="js/parsers/subtitle-writer.js"></script>
+  <script defer src="js/parsers/aligner.js"></script>
+  <script defer src="js/ui/sidebar.js"></script>
+  <script defer src="js/ui/reader-view.js"></script>
+  <script defer src="js/ui/settings-panel.js"></script>
+  <script defer src="js/ui/subtitle-editor.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>

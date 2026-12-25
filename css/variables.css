@@ -1,0 +1,115 @@
+/* ==========================================================================
+   variables.css — 主题色板、排版参数与全局设计变量
+   二次修改提示：调整配色、默认字号、版心宽度可直接修改此文件
+   ========================================================================== */
+
+:root,
+[data-theme="sepia"] {
+  /* 羊皮纸护眼主题（默认） */
+  --bg-app: #efe8d8;
+  --bg-sidebar: #e7decb;
+  --bg-page: #f7f1e3;
+  --bg-elevated: #fbf8f0;
+  --bg-hover: rgba(108, 86, 52, 0.08);
+  --bg-active: rgba(155, 107, 47, 0.15);
+
+  --text-primary: #2c241b;
+  --text-secondary: #685b4b;
+  --text-muted: #968773;
+
+  --accent: #9b5b24;
+  --accent-hover: #7f4718;
+  --accent-soft: rgba(155, 91, 36, 0.14);
+
+  /* 当前朗读句高亮色 */
+  --seg-active-bg: rgba(212, 148, 58, 0.24);
+  --seg-active-border: #b86b23;
+  --seg-hover-bg: rgba(155, 91, 36, 0.09);
+  --seg-loop-bg: rgba(184, 107, 35, 0.30);
+  --search-hit-bg: rgba(230, 170, 40, 0.42);
+
+  --border-color: rgba(92, 74, 48, 0.15);
+  --border-strong: rgba(92, 74, 48, 0.26);
+  --shadow-soft: 0 4px 20px rgba(58, 44, 24, 0.08);
+  --shadow-float: 0 8px 28px rgba(48, 36, 18, 0.16);
+}
+
+[data-theme="light"] {
+  /* 纯净日间纸白主题 */
+  --bg-app: #f2f4f7;
+  --bg-sidebar: #e9ecf1;
+  --bg-page: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-hover: rgba(30, 41, 59, 0.06);
+  --bg-active: rgba(37, 99, 235, 0.11);
+
+  --text-primary: #1e2430;
+  --text-secondary: #525d6f;
+  --text-muted: #8a94a6;
+
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.12);
+
+  --seg-active-bg: rgba(37, 99, 235, 0.14);
+  --seg-active-border: #2563eb;
+  --seg-hover-bg: rgba(37, 99, 235, 0.07);
+  --seg-loop-bg: rgba(37, 99, 235, 0.22);
+  --search-hit-bg: rgba(250, 204, 21, 0.48);
+
+  --border-color: rgba(15, 23, 42, 0.10);
+  --border-strong: rgba(15, 23, 42, 0.20);
+  --shadow-soft: 0 4px 20px rgba(15, 23, 42, 0.05);
+  --shadow-float: 0 10px 30px rgba(15, 23, 42, 0.13);
+}
+
+[data-theme="dark"] {
+  /* 深邃夜间护眼主题 */
+  --bg-app: #141619;
+  --bg-sidebar: #191c21;
+  --bg-page: #1e2228;
+  --bg-elevated: #262b33;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(217, 155, 82, 0.18);
+
+  --text-primary: #dfdAD2;
+  --text-secondary: #9da3ae;
+  --text-muted: #6c727f;
+
+  --accent: #dba056;
+  --accent-hover: #e7b26e;
+  --accent-soft: rgba(219, 160, 86, 0.16);
+
+  --seg-active-bg: rgba(219, 160, 86, 0.22);
+  --seg-active-border: #dba056;
+  --seg-hover-bg: rgba(255, 255, 255, 0.06);
+  --seg-loop-bg: rgba(219, 160, 86, 0.30);
+  --search-hit-bg: rgba(234, 179, 8, 0.35);
+
+  --border-color: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --shadow-soft: 0 4px 22px rgba(0, 0, 0, 0.35);
+  --shadow-float: 0 10px 32px rgba(0, 0, 0, 0.55);
+}
+
+:root {
+  /* 字体栈：衬线体（明朝体/宋体，适合长篇小说阅读）与无衬线体（黑体） */
+  --font-serif: "Yu Mincho", "Hiragino Mincho ProN", "BIZ UDPMincho", "Noto Serif CJK JP", "Source Han Serif SC", "Songti SC", "SimSun", Georgia, serif;
+  --font-sans: "Yu Gothic UI", "Meiryo", "BIZ UDPGothic", "Noto Sans CJK JP", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Consolas", "SFMono-Regular", monospace;
+
+  /* 阅读器可动态调节参数 */
+  --reader-font-family: var(--font-serif);
+  --reader-font-size: 19px;
+  --reader-line-height: 1.95;
+  --reader-max-width: 740px;
+  --reader-para-gap: 1.15em;
+
+  /* 布局尺寸 */
+  --sidebar-width: 310px;
+  --topbar-height: 52px;
+  --playerbar-height: 78px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+}

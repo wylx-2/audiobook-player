@@ -1,0 +1,8 @@
+# Packaged Distribution Archives
+dist/
+
+# OS & IDE Metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
