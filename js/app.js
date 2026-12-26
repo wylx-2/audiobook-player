@@ -314,10 +314,15 @@ window.ABPlayer = window.ABPlayer || {};
         onRequestOpenEpub: () => this._openFileDialogWithHandles('inputEpub'),
         onRequestOpenFolder: () => this._openDirectoryDialogWithHandles('inputFolder', false),
         onNavigateChapter: (idx) => this.openChapter(idx, { autoPlay: false }),
-        onClickSegment: (seg, altPressed) => {
-          this.player.seekToSegment(seg, !altPressed);
+        onClickSegment: (targetSeg, altPressed, clickedSeg) => {
+          this.player.seekToSegment(targetSeg, !altPressed);
           if (altPressed || this.editorUI?.isOpen) {
-            this.editorUI?.focusCueNearTime(seg.start, Boolean(altPressed));
+            this.editorUI?.focusFromBookSegment(clickedSeg || targetSeg, Boolean(altPressed));
+          }
+        },
+        onClickUnalignedSegment: (seg, altPressed) => {
+          if (altPressed || this.editorUI?.isOpen) {
+            this.editorUI?.focusFromBookSegment(seg, Boolean(altPressed));
           }
         },
         onToggleBookmark: (seg) => this._toggleBookmarkForSegment(seg),
@@ -327,6 +332,7 @@ window.ABPlayer = window.ABPlayer || {};
 
       this.editorUI = new ns.SubtitleEditorUI({
         getCurrentAudioTime: () => this.player.getEffectiveTime(),
+        getActiveBookSegIdx: () => this.player.activeSegIdx,
         getCurrentSubtitleOffset: () => this.player.subtitleOffset,
         onResetSubtitleOffset: () => {
           this.player.setSubtitleOffset(0);
@@ -339,6 +345,17 @@ window.ABPlayer = window.ABPlayer || {};
           if (autoPlay) this.player.play();
         },
         onRequestPause: () => this.player.pause(),
+        onEditingSegmentChange: (segIdx, scrollPage) =>
+          this.readerUI.setEditingTargetSegment(segIdx, scrollPage),
+        onEditBookSegmentText: (segIdx, newText) =>
+          this._handleEditBookSegmentText(segIdx, newText),
+        onSplitBookSegment: (segIdx, leftText, rightText) =>
+          this._handleSplitBookSegment(segIdx, leftText, rightText),
+        onMergeBookSegment: (segIdx) => this._handleMergeBookSegment(segIdx),
+        onPinBookSegmentToCue: (segIdx, cueIdx, cue) =>
+          this._handlePinBookSegmentToCue(segIdx, cueIdx, cue),
+        onSkipBookSegment: (segIdx) => this._handleSkipBookSegment(segIdx),
+        onResetChapterManualLocks: () => this._handleResetChapterManualLocks(),
         onCueInlineUpdated: (track, cueIdx, cue, triggerRealign) =>
           this._handleCueInlineUpdated(track, cueIdx, cue, triggerRealign),
         onCuesStructuralChange: (track, focusCueIdx) =>
@@ -684,13 +701,17 @@ window.ABPlayer = window.ABPlayer || {};
         if (epubFile) {
           this.elTopTitle.textContent = '正在解析 EPUB 电子书...';
           const parsedEpub = await ns.EpubParser.parseEpubFile(epubFile);
+          const bookId = ns.Storage.makeBookId(parsedEpub.title, parsedEpub.chapters.length);
+
+          // 先恢复用户曾对本书做过的书页文本修订、高亮块拆合及人工锁定锚点，再执行自动对齐
+          this._restoreBookRevisions(bookId, parsedEpub.chapters);
+
           const allTracks = [...(parsedEpub.smilTracks || []), ...audioTracks];
 
           if (audioTracks.length > 0) {
             ns.Aligner.autoBindTracksToEpubChapters(parsedEpub.chapters, audioTracks);
           }
 
-          const bookId = ns.Storage.makeBookId(parsedEpub.title, parsedEpub.chapters.length);
           this.book = {
             id: bookId,
             title: parsedEpub.title,
@@ -978,23 +999,8 @@ window.ABPlayer = window.ABPlayer || {};
         clipStart: chapter.clipStart,
         clipEnd: chapter.clipEnd,
       });
-      this.editorUI.setTrack(track, startTime || chapter.clipStart || 0);
-
-      if (track) {
-        let alignInfo = '';
-        if (chapter.type === 'epub-html') {
-          if (chapter.alignedCount > 0) {
-            const compPart =
-              chapter.companionCount > 0 ? ` + ${chapter.companionCount} 译文联动` : '';
-            alignInfo = ` · 已对齐 ${chapter.alignedCount} 句${compPart}`;
-          } else {
-            alignInfo = ' · 纯伴读（无对齐字幕）';
-          }
-        }
-        this.elNowPlaying.textContent = `${track.title}${alignInfo}`;
-      } else {
-        this.elNowPlaying.textContent = '';
-      }
+      this.editorUI.setContext(chapter, track, startTime || chapter.clipStart || 0);
+      this._refreshNowPlayingLabel(chapter, track);
     }
 
     jumpToLocation(chapterIndex, segIdx, time) {
@@ -1034,8 +1040,13 @@ window.ABPlayer = window.ABPlayer || {};
         this.elSlider.value = String(Math.min(1000, Math.max(0, permille)));
       }
 
-      this.readerUI.updateActiveSegment(state.activeSegIdx, state.loopSegIdx, true);
-      this.editorUI.onAudioTimeUpdate(state.effectiveTime);
+      this.readerUI.updateActiveSegment(
+        state.activeSegIdx,
+        state.loopSegIdx,
+        true,
+        Boolean(state.forceHighlightRefresh)
+      );
+      this.editorUI.onAudioTimeUpdate(state.effectiveTime, state.activeSegIdx);
 
       if (!this.player.audio.paused) {
         this._scheduleSaveProgress({
@@ -1200,13 +1211,214 @@ window.ABPlayer = window.ABPlayer || {};
       this.elNowPlaying.textContent = `${track.title}${alignInfo}`;
     }
 
+    _restoreBookRevisions(bookId, chapters) {
+      const revs = ns.Storage.loadBookRevisions(bookId);
+      if (!revs || !revs.chapters) return;
+      for (const ch of chapters) {
+        const cr = revs.chapters[ch.index];
+        if (!cr || !Array.isArray(cr.segments)) continue;
+        if (cr.structureRevised && cr.html) {
+          ch.html = cr.html;
+          ch._structureRevised = true;
+          ch.segments = cr.segments.map((s, idx) => ({
+            idx,
+            id: s.id || 'seg-' + idx,
+            text: s.text,
+            subText: s.subText || '',
+            start: s.manualLock ? s.start : null,
+            end: s.manualLock ? s.end : null,
+            seekStart: s.manualLock ? s.start : null,
+            manualLock: Boolean(s.manualLock),
+            manualSkip: Boolean(s.manualSkip),
+            pinnedCueIdx: Number.isInteger(s.pinnedCueIdx) ? s.pinnedCueIdx : null,
+            _textRevised: Boolean(s.textRevised),
+          }));
+        } else if (cr.segments.length === ch.segments.length) {
+          for (let i = 0; i < ch.segments.length; i++) {
+            const rs = cr.segments[i];
+            const target = ch.segments[i];
+            if (rs.textRevised && rs.text) {
+              target.text = rs.text;
+              target._textRevised = true;
+            }
+            if (rs.manualLock && rs.start !== null && rs.end !== null) {
+              target.manualLock = true;
+              target.start = rs.start;
+              target.end = rs.end;
+              target.seekStart = rs.start;
+              target.pinnedCueIdx = Number.isInteger(rs.pinnedCueIdx) ? rs.pinnedCueIdx : null;
+            }
+            if (rs.manualSkip) {
+              target.manualSkip = true;
+              target.start = null;
+              target.end = null;
+              target.seekStart = null;
+            }
+          }
+          // 若有文本修订但未改结构，同步更新 ch.html 内对应 data-seg-idx 的文字
+          if (cr.segments.some((s) => s.textRevised) && ch.html) {
+            const tmp = document.createElement('div');
+            tmp.innerHTML = ch.html;
+            for (const s of ch.segments) {
+              if (s._textRevised) {
+                const el = tmp.querySelector(`.ab-seg[data-seg-idx="${s.idx}"]`);
+                if (el) el.textContent = s.text;
+              }
+            }
+            ch.html = tmp.innerHTML;
+          }
+        }
+      }
+    }
+
+    _handleEditBookSegmentText(segIdx, newText) {
+      if (!this.book) return;
+      const ch = this.book.chapters[this.currentChapterIndex];
+      const seg = ch?.segments[segIdx];
+      if (!ch || !seg) return;
+      seg.text = newText;
+      seg._textRevised = true;
+      this.readerUI.updateInlineSegmentDom(segIdx, seg);
+      ns.Storage.saveChapterRevision(this.book.id, ch);
+    }
+
+    _handleSplitBookSegment(segIdx, leftText, rightText) {
+      if (!this.book) return;
+      const ch = this.book.chapters[this.currentChapterIndex];
+      const seg = ch?.segments[segIdx];
+      if (!ch || !seg || ch.type !== 'epub-html') return;
+
+      let t1 = null;
+      let t2 = null;
+      if (seg.start !== null && seg.end !== null) {
+        const now = this.player.getEffectiveTime();
+        let splitSec;
+        if (now > seg.start + 0.15 && now < seg.end - 0.15) {
+          splitSec = Math.round(now * 1000) / 1000;
+        } else {
+          const ratio = leftText.length / Math.max(1, leftText.length + rightText.length);
+          splitSec =
+            Math.round(
+              (seg.start + (seg.end - seg.start) * Math.min(0.88, Math.max(0.12, ratio))) * 1000
+            ) / 1000;
+        }
+        t1 = { start: seg.start, end: splitSec, manualLock: true };
+        t2 = { start: splitSec, end: Math.max(splitSec + 0.25, seg.end), manualLock: true };
+      }
+
+      if (this.readerUI.splitEpubSegmentDom(segIdx, leftText, rightText, t1, t2)) {
+        ch.alignedCount = ch.segments.filter((s) => s.start !== null).length;
+        this.player.setChapterSegments(ch.segments);
+        this.player.refreshSyncNow();
+        const track = this.book.audioTracks.find((t) => t.id === ch.audioTrackId) || null;
+        this._refreshNowPlayingLabel(ch, track);
+        ns.Storage.saveChapterRevision(this.book.id, ch);
+      }
+    }
+
+    _handleMergeBookSegment(segIdx) {
+      if (!this.book) return;
+      const ch = this.book.chapters[this.currentChapterIndex];
+      if (!ch || ch.type !== 'epub-html') return;
+
+      if (this.readerUI.mergeEpubSegmentWithNextDom(segIdx)) {
+        ch.alignedCount = ch.segments.filter((s) => s.start !== null).length;
+        this.player.setChapterSegments(ch.segments);
+        this.player.refreshSyncNow();
+        const track = this.book.audioTracks.find((t) => t.id === ch.audioTrackId) || null;
+        this._refreshNowPlayingLabel(ch, track);
+        ns.Storage.saveChapterRevision(this.book.id, ch);
+      }
+    }
+
+    _handlePinBookSegmentToCue(segIdx, cueIdx, cue) {
+      if (!this.book || !cue) return;
+      const ch = this.book.chapters[this.currentChapterIndex];
+      const seg = ch?.segments[segIdx];
+      if (!ch || !seg) return;
+
+      seg.start = cue.start;
+      seg.end = cue.end;
+      seg.seekStart = cue.start;
+      seg.companionOf = null;
+      seg.manualLock = true;
+      seg.manualSkip = false;
+      seg.pinnedCueIdx = cueIdx;
+
+      const track = this.book.audioTracks.find((t) => t.id === ch.audioTrackId) || null;
+      if (ch.type === 'epub-html' && track && track.cues && track.cues.length) {
+        // 以最新加入的人工锁定硬锚点重新校准本章前后相邻句的对齐！
+        ns.Aligner.alignChapterWithCues(ch, track.cues, track.id);
+      } else {
+        ch.alignedCount = ch.segments.filter((s) => s.start !== null).length;
+      }
+
+      this.readerUI.refreshTimedClasses();
+      this.player.setChapterSegments(ch.segments);
+      this.player.refreshSyncNow();
+      this._refreshNowPlayingLabel(ch, track);
+      this.sidebarUI.renderToc();
+      ns.Storage.saveChapterRevision(this.book.id, ch);
+    }
+
+    _handleSkipBookSegment(segIdx) {
+      if (!this.book) return;
+      const ch = this.book.chapters[this.currentChapterIndex];
+      const seg = ch?.segments[segIdx];
+      if (!ch || !seg) return;
+
+      seg.manualSkip = !seg.manualSkip;
+      if (seg.manualSkip) {
+        seg.manualLock = false;
+        seg.pinnedCueIdx = null;
+        seg.start = null;
+        seg.end = null;
+        seg.seekStart = null;
+        seg.companionOf = null;
+      }
+
+      const track = this.book.audioTracks.find((t) => t.id === ch.audioTrackId) || null;
+      if (ch.type === 'epub-html' && track && track.cues && track.cues.length) {
+        ns.Aligner.alignChapterWithCues(ch, track.cues, track.id);
+      }
+
+      this.readerUI.refreshTimedClasses();
+      this.player.setChapterSegments(ch.segments);
+      this.player.refreshSyncNow();
+      this._refreshNowPlayingLabel(ch, track);
+      ns.Storage.saveChapterRevision(this.book.id, ch);
+    }
+
+    _handleResetChapterManualLocks() {
+      if (!this.book) return;
+      const ch = this.book.chapters[this.currentChapterIndex];
+      if (!ch) return;
+      for (const s of ch.segments) {
+        s.manualLock = false;
+        s.manualSkip = false;
+        s.pinnedCueIdx = null;
+      }
+      const track = this.book.audioTracks.find((t) => t.id === ch.audioTrackId) || null;
+      if (ch.type === 'epub-html') {
+        ns.Aligner.clearExternalAlignment(ch, false);
+        if (track && track.cues && track.cues.length) {
+          ns.Aligner.alignChapterWithCues(ch, track.cues, track.id);
+        }
+      }
+      this.readerUI.refreshTimedClasses();
+      this.player.setChapterSegments(ch.segments);
+      this.player.refreshSyncNow();
+      this._refreshNowPlayingLabel(ch, track);
+      ns.Storage.saveChapterRevision(this.book.id, ch);
+    }
+
     _handleCueInlineUpdated(track, cueIdx, cue, triggerRealign) {
       if (!this.book) return;
       const ch = this.book.chapters[this.currentChapterIndex];
       if (!ch || ch.audioTrackId !== track.id) return;
 
       if (ch.type !== 'epub-html') {
-        // 字幕/有声书模式：原地同步对应 segment 的文本与时间，零闪烁刷新书页
+        // 字幕/有声书模式：原地同步对应 segment 的文本与时间，并立即刷新当前秒高亮！
         const seg = ch.segments[cueIdx];
         if (seg) {
           seg.text = cue.text;
@@ -1217,16 +1429,34 @@ window.ABPlayer = window.ABPlayer || {};
           this.player.timedSegments = ch.segments.filter(
             (s) => s.start !== null && s.end !== null
           );
+          this.player.refreshSyncNow();
         }
-      } else if (triggerRealign) {
-        // EPUB 模式：当按下回车或修改了时间戳时，重新运行本章原文对齐
-        ns.Aligner.alignChapterWithCues(ch, track.cues, track.id);
-        this.readerUI.refreshTimedClasses();
-        this.player.timedSegments = ch.segments.filter(
-          (s) => s.start !== null && s.end !== null
-        );
-        this._refreshNowPlayingLabel(ch, track);
-        this.sidebarUI.renderToc();
+      } else {
+        // EPUB 模式：若修改了某条已被人工锁定绑定的字幕时间，同步刷新锁定句的起止秒数！
+        let anyPinSynced = false;
+        for (const s of ch.segments) {
+          if (s.manualLock && s.pinnedCueIdx === cueIdx) {
+            s.start = cue.start;
+            s.end = cue.end;
+            s.seekStart = cue.start;
+            anyPinSynced = true;
+          }
+        }
+        if (triggerRealign) {
+          ns.Aligner.alignChapterWithCues(ch, track.cues, track.id);
+          this._refreshNowPlayingLabel(ch, track);
+          this.sidebarUI.renderToc();
+        }
+        if (anyPinSynced || triggerRealign) {
+          if (anyPinSynced) {
+            ns.Storage.saveChapterRevision(this.book.id, ch);
+          }
+          this.readerUI.refreshTimedClasses();
+          this.player.timedSegments = ch.segments.filter(
+            (s) => s.start !== null && s.end !== null
+          );
+          this.player.refreshSyncNow();
+        }
       }
     }
 
@@ -1252,12 +1482,21 @@ window.ABPlayer = window.ABPlayer || {};
         });
         this.readerUI.elScroll.scrollTop = keepScrollTop;
       } else {
+        // 字幕条数量或顺序变化后，按锁定时间戳重新刷新人工锁定句的 pinnedCueIdx，防止索引错位
+        for (const s of ch.segments) {
+          if (s.manualLock && s.start !== null) {
+            const matchIdx = track.cues.findIndex((c) => Math.abs(c.start - s.start) < 0.05);
+            s.pinnedCueIdx = matchIdx >= 0 ? matchIdx : null;
+          }
+        }
         ns.Aligner.alignChapterWithCues(ch, track.cues, track.id);
         this.readerUI.refreshTimedClasses();
         this._refreshNowPlayingLabel(ch, track);
+        ns.Storage.saveChapterRevision(this.book.id, ch);
       }
 
       this.player.setChapterSegments(ch.segments);
+      this.player.refreshSyncNow();
       this.sidebarUI.renderToc();
     }
 

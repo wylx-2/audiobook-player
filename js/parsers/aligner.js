@@ -160,9 +160,21 @@ window.ABPlayer = window.ABPlayer || {};
     return (2 * inter) / (bigramsA.size + bigramsB.size);
   }
 
-  function clearExternalAlignment(chapter) {
+  function clearExternalAlignment(chapter, preserveManual = true) {
     if (!chapter || !chapter.segments) return;
     for (const seg of chapter.segments) {
+      if (preserveManual && seg.manualSkip) {
+        seg.start = null;
+        seg.end = null;
+        seg.seekStart = null;
+        seg.companionOf = null;
+        continue;
+      }
+      if (preserveManual && seg.manualLock && seg.start !== null) {
+        seg.seekStart = seg.start;
+        seg.companionOf = null;
+        continue;
+      }
       if (!seg.smilAudioPath) {
         seg.start = null;
         seg.end = null;
@@ -215,6 +227,35 @@ window.ABPlayer = window.ABPlayer || {};
 
     for (let i = 0; i < N; i++) {
       const sr = segRecords[i];
+      if (sr.manualSkip) continue;
+
+      // 若该句已被用户人工锁定（硬锚点），赋予超高权重直接钉死在最优单调链上，带动前后相邻句自动对齐！
+      if (sr.manualLock && sr.lockedStart !== null && sr.lockedStart !== undefined) {
+        let bestPinJ = -1;
+        if (Number.isInteger(sr.pinnedCueIdx) && sr.pinnedCueIdx >= 0 && sr.pinnedCueIdx < M) {
+          bestPinJ = sr.pinnedCueIdx;
+        } else {
+          let minDiff = Infinity;
+          for (let j = 0; j < M; j++) {
+            const d = Math.abs(cueRecords[j].start - sr.lockedStart);
+            if (d < minDiff) {
+              minDiff = d;
+              bestPinJ = j;
+            }
+          }
+        }
+        if (bestPinJ !== -1) {
+          candidatePairs.push({
+            i,
+            j: bestPinJ,
+            sim: 1.0,
+            weight: 500.0,
+            isHardPin: true,
+          });
+        }
+        continue;
+      }
+
       if (sr.isTrans || sr.norm.length < gramSize) continue;
 
       hitCounter.clear();
@@ -265,8 +306,19 @@ window.ABPlayer = window.ABPlayer || {};
     const matches = new Array(N).fill(null);
 
     for (const anc of anchors) {
-      const span = expandMultiCueSpan(segRecords[anc.i], cueRecords, anc.j, M - 1);
-      matches[anc.i] = span;
+      const sr = segRecords[anc.i];
+      if (sr.manualLock && sr.lockedStart !== null && sr.lockedEnd !== null) {
+        matches[anc.i] = {
+          trackId: cueRecords[anc.j].trackId,
+          firstJ: anc.j,
+          lastJ: anc.j,
+          start: sr.lockedStart,
+          end: sr.lockedEnd,
+        };
+      } else {
+        const span = expandMultiCueSpan(sr, cueRecords, anc.j, M - 1);
+        matches[anc.i] = span;
+      }
     }
 
     // 构造区间端点哨兵（包含头尾合理外推窗口，不超过 45 句/60 条字幕，防止把版权页强行拉入）
@@ -438,8 +490,9 @@ window.ABPlayer = window.ABPlayer || {};
   function fillLocalInterval(segRecords, cueRecords, iv, matches) {
     let cursorJ = iv.jStart;
     for (let i = iv.iStart; i <= iv.iEnd && cursorJ <= iv.jEnd; i++) {
+      if (matches[i]) continue;
       const sr = segRecords[i];
-      if (sr.isTrans || !sr.norm) continue;
+      if (sr.manualSkip || sr.manualLock || sr.isTrans || !sr.norm) continue;
 
       const lookAhead = Math.min(iv.jEnd, cursorJ + 28);
       let bestJ = -1;
@@ -471,7 +524,15 @@ window.ABPlayer = window.ABPlayer || {};
   function refineAndInterpolateMatches(segRecords, cueRecords, matches) {
     const N = segRecords.length;
     for (let i = 1; i < N - 1; i++) {
-      if (matches[i] || segRecords[i].isTrans || !segRecords[i].norm) continue;
+      if (
+        matches[i] ||
+        segRecords[i].manualSkip ||
+        segRecords[i].manualLock ||
+        segRecords[i].isTrans ||
+        !segRecords[i].norm
+      ) {
+        continue;
+      }
 
       // 寻找上方最近一个匹配句（跳过夹在中间的译文句）
       let prevI = i - 1;
@@ -517,6 +578,23 @@ window.ABPlayer = window.ABPlayer || {};
       const m = matchesSlice[idx];
       seg.isTranslation = Boolean(rec && rec.isTrans);
 
+      if (seg.manualSkip) {
+        seg.start = null;
+        seg.end = null;
+        seg.seekStart = null;
+        seg.companionOf = null;
+        continue;
+      }
+
+      if (seg.manualLock && seg.start !== null && seg.end !== null) {
+        seg.seekStart = seg.start;
+        seg.companionOf = null;
+        aligned++;
+        if (seg.start < minStart) minStart = seg.start;
+        if (seg.end > maxEnd) maxEnd = seg.end;
+        continue;
+      }
+
       if (m) {
         seg.start = m.start;
         seg.end = m.end;
@@ -533,7 +611,7 @@ window.ABPlayer = window.ABPlayer || {};
     if (aligned > 0) {
       for (let idx = 0; idx < segs.length; idx++) {
         const seg = segs[idx];
-        if (seg.start !== null) continue;
+        if (seg.start !== null || seg.manualSkip) continue;
 
         // 检查前一句是否为已对齐原文（常见「原文在上、译文在下」双语排版）
         const prev = idx > 0 ? segs[idx - 1] : null;
@@ -591,14 +669,19 @@ window.ABPlayer = window.ABPlayer || {};
 
     const audioMode = detectAudioScriptMode(cues);
     const segRecords = chapter.segments.map((s, idx) => {
-      const isTrans = isUnspokenTranslationSentence(s.text, audioMode);
-      const norm = isTrans ? '' : normalizeForMatch(s.text);
+      const isTrans = !s.manualLock && isUnspokenTranslationSentence(s.text, audioMode);
+      const norm = isTrans || s.manualSkip ? '' : normalizeForMatch(s.text);
       return {
         chIdx: chapter.index,
         segIdx: idx,
         norm,
         bg: makeBigrams(norm),
         isTrans,
+        manualLock: Boolean(s.manualLock),
+        manualSkip: Boolean(s.manualSkip),
+        lockedStart: s.manualLock ? s.start : null,
+        lockedEnd: s.manualLock ? s.end : null,
+        pinnedCueIdx: Number.isInteger(s.pinnedCueIdx) ? s.pinnedCueIdx : null,
       };
     });
 
@@ -653,14 +736,19 @@ window.ABPlayer = window.ABPlayer || {};
         const startOffset = globalSegRecords.length;
         for (let idx = 0; idx < ch.segments.length; idx++) {
           const s = ch.segments[idx];
-          const isTrans = isUnspokenTranslationSentence(s.text, audioMode);
-          const norm = isTrans ? '' : normalizeForMatch(s.text);
+          const isTrans = !s.manualLock && isUnspokenTranslationSentence(s.text, audioMode);
+          const norm = isTrans || s.manualSkip ? '' : normalizeForMatch(s.text);
           globalSegRecords.push({
             chIdx: ch.index,
             segIdx: idx,
             norm,
             bg: makeBigrams(norm),
             isTrans,
+            manualLock: Boolean(s.manualLock),
+            manualSkip: Boolean(s.manualSkip),
+            lockedStart: s.manualLock ? s.start : null,
+            lockedEnd: s.manualLock ? s.end : null,
+            pinnedCueIdx: null,
           });
         }
         chapterRanges.push({
@@ -794,6 +882,7 @@ window.ABPlayer = window.ABPlayer || {};
     analyzeScript,
     detectAudioScriptMode,
     normalizeForMatch,
+    clearExternalAlignment,
     alignChapterWithCues,
     autoBindTracksToEpubChapters,
   };

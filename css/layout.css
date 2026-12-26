@@ -447,12 +447,12 @@ select {
 }
 
 .main-stage.editor-open .floating-follow-btn {
-  bottom: calc(var(--playerbar-height) + 258px);
+  bottom: calc(var(--playerbar-height) + 306px);
 }
 
-/* ==================== 底部内嵌字幕实时校对工作台 ==================== */
+/* ==================== 底部内嵌字幕与书页高亮对齐实时校对工作台 ==================== */
 .editor-dock {
-  height: 242px;
+  height: 292px;
   background: var(--bg-elevated);
   border-top: 2px solid var(--accent);
   display: none;
@@ -648,6 +648,39 @@ select {
 
 .mini-btn:hover {
   background: var(--bg-hover);
+  border-color: var(--accent);
+}
+
+.mini-btn-accent {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.epub-seg-box {
+  background: var(--bg-app);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 6px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.epub-seg-input {
+  flex: 1;
+  min-width: 200px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-size: 13px;
+  outline: none;
+}
+
+.epub-seg-input:focus {
   border-color: var(--accent);
 }
 

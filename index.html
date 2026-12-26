@@ -214,11 +214,64 @@
           <div class="editor-cue-list" id="edCueList"></div>
 
           <div class="editor-form">
+            <!-- EPUB 模式专属：书页高亮文本内容修订、拆合高亮块与人工强制绑定对齐栏 -->
+            <div class="epub-seg-box" id="edEpubSegBox" style="display: none">
+              <div class="editor-row" style="justify-content: space-between">
+                <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap">
+                  <span style="font-size: 12px; font-weight: 600; color: var(--accent)">📖 书页高亮句</span>
+                  <button class="mini-btn" id="edBtnPrevBookSeg" title="选中书页上一句">◀</button>
+                  <span class="badge" id="edBookSegStatus">未选中书页句（点击上方书页任意句子即可选中）</span>
+                  <button class="mini-btn" id="edBtnNextBookSeg" title="选中书页下一句">▶</button>
+                </div>
+                <div style="display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap">
+                  <button
+                    class="mini-btn mini-btn-accent"
+                    id="edBtnBindCueToSeg"
+                    title="将左侧当前选中的字幕条时间轴直接绑定锁定到这句书页原文上（并作为硬锚点校准周围句子）"
+                  >
+                    📌 绑定左侧字幕到此句
+                  </button>
+                  <button
+                    class="mini-btn"
+                    id="edBtnCreateCueFromSeg"
+                    title="当 Whisper 漏识别此句时：以当前播放秒数和本句书页原文直接新建一条字幕并锁定高亮"
+                  >
+                    ➕ 按当前秒补录字幕并绑定
+                  </button>
+                  <button
+                    class="mini-btn"
+                    id="edBtnSkipBookSeg"
+                    title="将此句标记为未朗读跳过（解除错误的高亮匹配，如版权行或译文注脚）"
+                  >
+                    🚫 设为跳过(不高亮)
+                  </button>
+                  <button
+                    class="mini-btn"
+                    id="edBtnResetLocks"
+                    title="清除本章所有人工锁定与跳过标记，恢复纯自动对齐"
+                  >
+                    ↺ 重置锁定
+                  </button>
+                </div>
+              </div>
+              <div class="editor-row">
+                <input
+                  type="text"
+                  class="epub-seg-input"
+                  id="edBookSegText"
+                  placeholder="可直接修订书页上高亮显示的文本内容（也可以将光标放在句中点击右侧拆开/合并高亮范围）..."
+                />
+                <button class="mini-btn" id="edBtnSplitBookSeg" title="在输入框光标位置将书页上这一整块高亮拆成两句独立高亮">✂ 拆开高亮块</button>
+                <button class="mini-btn" id="edBtnMergeBookSeg" title="将当前书页高亮句与紧邻的下一句合并为一个高亮块">🔗 合并下句高亮</button>
+                <button class="mini-btn" id="edBtnCopySegToCue" title="将当前书页高亮句原文一键复制到下方字幕条文本中">↓ 覆盖字幕文本</button>
+              </div>
+            </div>
+
             <div class="editor-row">
               <textarea
                 class="editor-textarea"
                 id="edCueText"
-                placeholder="在此直接修正识别错误的台词文本（按 Enter 确认并跳到下一句，Shift+Enter 换行）..."
+                placeholder="字幕文件 (.srt/.lrc) 台词文本（修改即时同步高亮；按 Enter 确认并跳到下一句）..."
               ></textarea>
               <div style="display: flex; flex-direction: column; gap: 5px">
                 <input

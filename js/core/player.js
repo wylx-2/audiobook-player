@@ -126,14 +126,22 @@ window.ABPlayer = window.ABPlayer || {};
       }
     }
 
-    setChapterSegments(segments) {
+    setChapterSegments(segments, preserveLoopIdx = -1) {
       this.segments = segments || [];
       this.timedSegments = this.segments.filter(
         (s) => s.start !== null && s.end !== null
       );
       this.activeSegIdx = -1;
-      this.loopSegment = null;
-      this._emitSync();
+      if (preserveLoopIdx >= 0 && this.segments[preserveLoopIdx]?.start !== null) {
+        this.loopSegment = this.segments[preserveLoopIdx];
+      } else {
+        this.loopSegment = null;
+      }
+      this._emitSync(true);
+    }
+
+    refreshSyncNow() {
+      this._emitSync(true);
     }
 
     loadTrack(track, offsetSec = 0, autoPlay = false, startTime = 0, chapterClip = null) {
@@ -384,7 +392,7 @@ window.ABPlayer = window.ABPlayer || {};
       return -1;
     }
 
-    _emitSync() {
+    _emitSync(forceChanged = false) {
       const currentTime = this.audio.currentTime || 0;
       const duration = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
       const effectiveTime = this.getEffectiveTime();
@@ -397,7 +405,8 @@ window.ABPlayer = window.ABPlayer || {};
           duration,
           effectiveTime,
           activeSegIdx: this.activeSegIdx,
-          segChanged: prevIdx !== this.activeSegIdx,
+          segChanged: forceChanged || prevIdx !== this.activeSegIdx,
+          forceHighlightRefresh: Boolean(forceChanged),
           loopSegIdx: this.loopSegment ? this.loopSegment.idx : -1,
           offset: this.subtitleOffset,
         });

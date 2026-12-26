@@ -10,6 +10,7 @@ window.ABPlayer = window.ABPlayer || {};
   const PREFS_KEY = 'abp_prefs_v1';
   const PROGRESS_PREFIX = 'abp_progress_v1:';
   const BOOKMARK_PREFIX = 'abp_bookmarks_v1:';
+  const REVISIONS_PREFIX = 'abp_revisions_v1:';
 
   const DEFAULT_PREFS = {
     theme: 'sepia',          // 'sepia' | 'light' | 'dark'
@@ -118,6 +119,60 @@ window.ABPlayer = window.ABPlayer || {};
     return list;
   }
 
+  /**
+   * 读取/保存每本书的章节修订补丁（包含：修订后的书页 HTML/句段拆分结构、修改后的高亮句文本、以及人工锁定的时间对齐）
+   * 结构：{ chapters: { [chapterIndex]: { html, segments: [{ idx, id, text, start, end, manualLock, manualSkip, pinnedCueIdx }] } } }
+   */
+  function loadBookRevisions(bookId) {
+    if (!bookId) return { chapters: {} };
+    return safeGet(REVISIONS_PREFIX + bookId, { chapters: {} });
+  }
+
+  function saveChapterRevision(bookId, chapter) {
+    if (!bookId || !chapter) return;
+    const all = loadBookRevisions(bookId);
+    all.chapters = all.chapters || {};
+
+    const hasAnyRevision =
+      Boolean(chapter._structureRevised) ||
+      (chapter.segments || []).some(
+        (s) => s._textRevised || s.manualLock || s.manualSkip
+      );
+
+    if (!hasAnyRevision) {
+      delete all.chapters[chapter.index];
+    } else {
+      all.chapters[chapter.index] = {
+        structureRevised: Boolean(chapter._structureRevised),
+        html: chapter._structureRevised ? chapter.html : null,
+        segments: (chapter.segments || []).map((s) => ({
+          idx: s.idx,
+          id: s.id,
+          text: s.text,
+          subText: s.subText || '',
+          textRevised: Boolean(s._textRevised),
+          manualLock: Boolean(s.manualLock),
+          manualSkip: Boolean(s.manualSkip),
+          pinnedCueIdx: Number.isInteger(s.pinnedCueIdx) ? s.pinnedCueIdx : null,
+          start: s.manualLock ? s.start : null,
+          end: s.manualLock ? s.end : null,
+        })),
+      };
+    }
+
+    safeSet(REVISIONS_PREFIX + bookId, all);
+    return all;
+  }
+
+  function clearChapterRevision(bookId, chapterIndex) {
+    if (!bookId) return;
+    const all = loadBookRevisions(bookId);
+    if (all.chapters && all.chapters[chapterIndex]) {
+      delete all.chapters[chapterIndex];
+      safeSet(REVISIONS_PREFIX + bookId, all);
+    }
+  }
+
   ns.Storage = {
     DEFAULT_PREFS,
     makeBookId,
@@ -128,5 +183,8 @@ window.ABPlayer = window.ABPlayer || {};
     loadBookmarks,
     toggleBookmark,
     removeBookmarkById,
+    loadBookRevisions,
+    saveChapterRevision,
+    clearChapterRevision,
   };
 })(window.ABPlayer);

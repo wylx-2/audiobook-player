@@ -20,6 +20,7 @@ window.ABPlayer = window.ABPlayer || {};
 
       this.activeSegIdx = -1;
       this.loopSegIdx = -1;
+      this.editingSegIdx = -1;
       this.isPlaying = false;
       this._manualScrollUntil = 0;
       this._programmaticScroll = false;
@@ -202,22 +203,8 @@ window.ABPlayer = window.ABPlayer || {};
         frag.appendChild(h1);
       }
 
-      // 根据当前对齐状态标记可点击句段（包含已对齐原文句与联动的双语译文句）
-      const segEls = Array.from(content.querySelectorAll('.ab-seg[data-seg-idx]'));
-      for (const el of segEls) {
-        const idx = Number(el.getAttribute('data-seg-idx'));
-        const seg = chapter.segments[idx];
-        const jumpTime = seg ? (seg.start !== null ? seg.start : (seg.seekStart ?? null)) : null;
-        if (jumpTime !== null) {
-          el.classList.add('has-time');
-          el.title = ns.Player.formatClock(jumpTime) + (seg.start === null ? ' (译文联动)' : '');
-        } else {
-          el.classList.remove('has-time');
-          el.removeAttribute('title');
-        }
-      }
-
       frag.appendChild(content);
+      this._applyTimedAttributesToContainer(content);
     }
 
     _renderParagraphChapter(chapter, frag) {
@@ -353,39 +340,88 @@ window.ABPlayer = window.ABPlayer || {};
           segEl.getAttribute('data-seg-idx') ?? segEl.getAttribute('data-row-idx');
         const idx = Number(idxAttr);
         const seg = this.chapter.segments[idx];
-        if (!seg || !this.cb.onClickSegment) return;
+        if (!seg) return;
 
         if (seg.start !== null) {
-          this.cb.onClickSegment(seg, e.altKey);
+          if (this.cb.onClickSegment) this.cb.onClickSegment(seg, e.altKey, seg);
         } else if (seg.seekStart !== null && seg.seekStart !== undefined) {
-          // 点击了双语电子书的译文句：自动定位到配对的朗读原文句跳转（单句循环也能精准锁定原文句区间）
+          // 点击了双语电子书的译文句：自动定位到配对的朗读原文句跳转，同时把实际被点击的 seg 传给校对台
           const anchorSeg =
             seg.companionOf !== null &&
             seg.companionOf !== undefined &&
             this.chapter.segments[seg.companionOf]
               ? this.chapter.segments[seg.companionOf]
               : { idx: seg.idx, start: seg.seekStart, end: seg.seekStart + 4 };
-          this.cb.onClickSegment(anchorSeg, e.altKey);
+          if (this.cb.onClickSegment) this.cb.onClickSegment(anchorSeg, e.altKey, seg);
+        } else if (this.cb.onClickUnalignedSegment) {
+          // 点击了尚未对齐时间的书页句子（如漏配句或待人工绑定的句子）：允许在校对台选中并绑定时间或编辑文本！
+          this.cb.onClickUnalignedSegment(seg, e.altKey);
         }
       };
     }
 
+    _applyTimedAttributesToContainer(rootEl) {
+      if (!this.chapter || !rootEl) return;
+      const segEls = Array.from(rootEl.querySelectorAll('.ab-seg[data-seg-idx]'));
+      for (const el of segEls) {
+        const idx = Number(el.getAttribute('data-seg-idx'));
+        const seg = this.chapter.segments[idx];
+        const jumpTime = seg ? (seg.start !== null ? seg.start : (seg.seekStart ?? null)) : null;
+
+        el.classList.toggle('manual-locked', Boolean(seg && seg.manualLock));
+        el.classList.toggle('manual-skipped', Boolean(seg && seg.manualSkip));
+        el.classList.toggle('editing-target', idx === this.editingSegIdx);
+
+        if (jumpTime !== null) {
+          el.classList.add('has-time');
+          const lockTag = seg.manualLock ? ' 📌人工锁定' : seg.start === null ? ' (译文联动)' : '';
+          el.title = ns.Player.formatClock(jumpTime) + lockTag;
+        } else {
+          el.classList.remove('has-time');
+          if (seg && seg.manualSkip) {
+            el.title = '🚫 已人工设为跳过（不参与高亮）';
+          } else {
+            el.removeAttribute('title');
+          }
+        }
+      }
+    }
+
+    refreshTimedClasses() {
+      this._applyTimedAttributesToContainer(this.elPage);
+    }
+
+    setEditingTargetSegment(segIdx, scrollIntoView = false) {
+      if (this.editingSegIdx >= 0) {
+        this.elPage
+          .querySelector(`.ab-seg[data-seg-idx="${this.editingSegIdx}"]`)
+          ?.classList.remove('editing-target');
+      }
+      this.editingSegIdx = Number.isInteger(segIdx) ? segIdx : -1;
+      if (this.editingSegIdx >= 0) {
+        const el = this.elPage.querySelector(`.ab-seg[data-seg-idx="${this.editingSegIdx}"]`);
+        if (el) {
+          el.classList.add('editing-target');
+          if (scrollIntoView) {
+            this.scrollToSegment(this.editingSegIdx, false);
+          }
+        }
+      }
+    }
+
     /**
-     * 在有声书字幕模式下，当用户在校对台修改了某句文本或时间时，原地无闪烁更新书页上的 DOM 节点
+     * 原地更新书页高亮句的显示文本（同时支持字幕模式与 EPUB 模式！）
      */
     updateInlineSegmentDom(segIdx, seg) {
-      if (!this.chapter || this.chapter.type === 'epub-html') return;
+      if (!this.chapter) return;
       const span = this.elPage.querySelector(`.ab-seg[data-seg-idx="${segIdx}"]`);
       if (span) {
         span.textContent = seg.text;
-        if (seg.subText) {
+        if (this.chapter.type !== 'epub-html' && seg.subText) {
           const sub = document.createElement('span');
           sub.className = 'seg-subtext';
           sub.textContent = seg.subText;
           span.appendChild(sub);
-        }
-        if (seg.start !== null) {
-          span.title = ns.Player.formatClock(seg.start);
         }
       }
       const rowTm = this.elPage.querySelector(
@@ -394,29 +430,138 @@ window.ABPlayer = window.ABPlayer || {};
       if (rowTm && seg.start !== null) {
         rowTm.textContent = ns.Player.formatClock(seg.start);
       }
-    }
-
-    refreshTimedClasses() {
-      if (!this.chapter) return;
-      const segEls = Array.from(this.elPage.querySelectorAll('.ab-seg[data-seg-idx]'));
-      for (const el of segEls) {
-        const idx = Number(el.getAttribute('data-seg-idx'));
-        const seg = this.chapter.segments[idx];
-        const jumpTime = seg ? (seg.start !== null ? seg.start : (seg.seekStart ?? null)) : null;
-        if (jumpTime !== null) {
-          el.classList.add('has-time');
-          el.title = ns.Player.formatClock(jumpTime) + (seg.start === null ? ' (译文联动)' : '');
-        } else {
-          el.classList.remove('has-time');
-          el.removeAttribute('title');
-        }
+      if (this.chapter.type === 'epub-html') {
+        this._snapshotCleanEpubHtml();
       }
+      this.refreshTimedClasses();
     }
 
-    updateActiveSegment(activeIdx, loopIdx, allowAutoScroll = true) {
+    /**
+     * 在 EPUB 模式下对书页高亮块进行「拆分」：将第 segIdx 句在光标处拆成两个独立可高亮的 <span class="ab-seg">
+     */
+    splitEpubSegmentDom(segIdx, leftText, rightText, firstTiming, secondTiming) {
+      if (!this.chapter || this.chapter.type !== 'epub-html') return false;
+      const span = this.elPage.querySelector(`.ab-seg[data-seg-idx="${segIdx}"]`);
+      if (!span || !span.parentNode) return false;
+
+      const spanA = document.createElement('span');
+      spanA.className = 'ab-seg';
+      spanA.textContent = leftText;
+
+      const spanB = document.createElement('span');
+      spanB.className = 'ab-seg';
+      spanB.textContent = rightText;
+
+      span.parentNode.insertBefore(spanA, span);
+      if (/^[a-zA-Z0-9"']/.test(rightText) && !/\s$/.test(leftText)) {
+        spanA.textContent = leftText + ' ';
+      }
+      span.parentNode.insertBefore(spanB, span);
+      span.remove();
+
+      const oldSeg = this.chapter.segments[segIdx];
+      const segA = {
+        idx: segIdx,
+        id: oldSeg.id + 'a',
+        text: leftText.trim(),
+        start: firstTiming ? firstTiming.start : null,
+        end: firstTiming ? firstTiming.end : null,
+        seekStart: firstTiming ? firstTiming.start : null,
+        manualLock: Boolean(firstTiming && firstTiming.manualLock),
+        manualSkip: false,
+        _textRevised: true,
+      };
+      const segB = {
+        idx: segIdx + 1,
+        id: oldSeg.id + 'b',
+        text: rightText.trim(),
+        start: secondTiming ? secondTiming.start : null,
+        end: secondTiming ? secondTiming.end : null,
+        seekStart: secondTiming ? secondTiming.start : null,
+        manualLock: Boolean(secondTiming && secondTiming.manualLock),
+        manualSkip: false,
+        _textRevised: true,
+      };
+
+      this.chapter.segments.splice(segIdx, 1, segA, segB);
+      this._reindexEpubSegmentsAndDom();
+      return true;
+    }
+
+    /**
+     * 在 EPUB 模式下对书页高亮块进行「合并」：将第 segIdx 句与紧邻的下一句合并为一个整体高亮句
+     */
+    mergeEpubSegmentWithNextDom(segIdx) {
+      if (!this.chapter || this.chapter.type !== 'epub-html') return false;
+      if (segIdx < 0 || segIdx + 1 >= this.chapter.segments.length) return false;
+
+      const spanA = this.elPage.querySelector(`.ab-seg[data-seg-idx="${segIdx}"]`);
+      const spanB = this.elPage.querySelector(`.ab-seg[data-seg-idx="${segIdx + 1}"]`);
+      if (!spanA || !spanB) return false;
+
+      const segA = this.chapter.segments[segIdx];
+      const segB = this.chapter.segments[segIdx + 1];
+      const joiner = /^[a-zA-Z0-9]/.test(segB.text) && !/\s$/.test(segA.text) ? ' ' : '';
+      const mergedText = `${segA.text}${joiner}${segB.text}`.trim();
+
+      spanA.textContent = mergedText;
+      spanB.remove();
+
+      const validStarts = [segA.start, segB.start].filter((v) => v !== null && v !== undefined);
+      const validEnds = [segA.end, segB.end].filter((v) => v !== null && v !== undefined);
+      segA.text = mergedText;
+      segA.start = validStarts.length ? Math.min(...validStarts) : null;
+      segA.end = validEnds.length ? Math.max(...validEnds) : null;
+      segA.seekStart = segA.start;
+      segA.manualLock = Boolean(segA.manualLock || segB.manualLock) && segA.start !== null;
+      segA.manualSkip = false;
+      segA._textRevised = true;
+
+      this.chapter.segments.splice(segIdx + 1, 1);
+      this._reindexEpubSegmentsAndDom();
+      return true;
+    }
+
+    _reindexEpubSegmentsAndDom() {
+      const content = this.elPage.querySelector('.epub-body');
+      if (!content || !this.chapter) return;
+      const domSpans = Array.from(content.querySelectorAll('.ab-seg[data-seg-idx], .ab-seg'));
+      for (let i = 0; i < domSpans.length; i++) {
+        domSpans[i].setAttribute('data-seg-idx', String(i));
+      }
+      for (let i = 0; i < this.chapter.segments.length; i++) {
+        this.chapter.segments[i].idx = i;
+      }
+      this.chapter._structureRevised = true;
+      this._snapshotCleanEpubHtml();
+      this.refreshTimedClasses();
+    }
+
+    _snapshotCleanEpubHtml() {
+      const content = this.elPage.querySelector('.epub-body');
+      if (!content || !this.chapter) return;
+      const clone = content.cloneNode(true);
+      const transientClasses = [
+        'active',
+        'looping',
+        'companion-active',
+        'editing-target',
+        'flash-locate',
+        'has-time',
+        'manual-locked',
+        'manual-skipped',
+      ];
+      for (const el of Array.from(clone.querySelectorAll('.ab-seg'))) {
+        el.classList.remove(...transientClasses);
+        el.removeAttribute('title');
+      }
+      this.chapter.html = clone.innerHTML;
+    }
+
+    updateActiveSegment(activeIdx, loopIdx, allowAutoScroll = true, forceRefresh = false) {
       const prevActive = this.activeSegIdx;
       const prevLoop = this.loopSegIdx;
-      if (prevActive === activeIdx && prevLoop === loopIdx) return;
+      if (!forceRefresh && prevActive === activeIdx && prevLoop === loopIdx) return;
 
       // 移除旧高亮与双语伴随高亮
       if (prevActive >= 0) {
@@ -426,6 +571,11 @@ window.ABPlayer = window.ABPlayer || {};
         this.elPage
           .querySelector(`.ab-line-row[data-row-idx="${prevActive}"]`)
           ?.classList.remove('active', 'looping');
+      }
+      if (forceRefresh) {
+        for (const el of Array.from(this.elPage.querySelectorAll('.ab-seg.active, .ab-line-row.active'))) {
+          el.classList.remove('active', 'looping');
+        }
       }
       if (this._companionEls && this._companionEls.length) {
         for (const el of this._companionEls) {
