@@ -686,6 +686,7 @@ select {
 
 /* ==================== 底部有声书播放栏 ==================== */
 .playerbar {
+  position: relative;
   height: var(--playerbar-height);
   background: var(--bg-elevated);
   border-top: 1px solid var(--border-color);
@@ -704,7 +705,40 @@ select {
 .player-progress-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+
+.progress-scope-btn {
+  padding: 1px 8px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.progress-scope-btn:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+.progress-scope-btn.scope-full {
+  border-color: var(--border-strong);
+  background: var(--bg-page);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.progress-scope-btn.scope-full:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .time-label {
@@ -712,17 +746,158 @@ select {
   font-size: 11.5px;
   color: var(--text-secondary);
   min-width: 44px;
+  white-space: nowrap;
 }
 
 .time-label.right {
   text-align: right;
 }
 
-.progress-slider {
-  flex: 1;
-  accent-color: var(--accent);
+.time-label.clickable {
   cursor: pointer;
+  user-select: none;
+}
+
+.time-label.clickable:hover {
+  color: var(--text-primary);
+}
+
+.global-time-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-color);
+  cursor: pointer;
+  user-select: none;
+}
+
+.global-time-hint:hover {
+  color: var(--text-secondary);
+}
+
+.progress-slider-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 100px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+}
+
+.progress-chapter-band {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 11px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  border-left: 1.5px solid var(--accent);
+  border-right: 1.5px solid var(--accent);
+  pointer-events: none;
+  display: none;
+  z-index: 0;
+}
+
+.progress-slider {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
   height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--progress-pct, 0%),
+    var(--border-strong) var(--progress-pct, 0%),
+    var(--border-strong) 100%
+  );
+  cursor: pointer;
+  outline: none;
+  transition: height 0.12s;
+}
+
+.progress-slider-wrap:hover .progress-slider {
+  height: 6px;
+}
+
+.progress-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-elevated);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  transition: transform 0.12s, background 0.12s;
+}
+
+.progress-slider-wrap:hover .progress-slider::-webkit-slider-thumb,
+.progress-slider:active::-webkit-slider-thumb {
+  transform: scale(1.18);
+  background: var(--accent-hover);
+}
+
+.progress-slider::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-elevated);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  transition: transform 0.12s, background 0.12s;
+}
+
+.progress-hover-tip {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 0;
+  transform: translateX(-50%);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+  padding: 4px 9px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.1s;
+  z-index: 40;
+  max-width: 340px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.progress-hover-tip.visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.progress-hover-tip .tip-time {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.progress-hover-tip .tip-text {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 11px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
 }
 
 .player-controls-row {

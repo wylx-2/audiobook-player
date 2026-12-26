@@ -292,8 +292,13 @@ window.ABPlayer = window.ABPlayer || {};
       this.elBtnAttachAudio = document.getElementById('btnAttachAudio');
 
       this.elSlider = document.getElementById('sliderProgress');
+      this.elSliderWrap = document.getElementById('progressSliderWrap');
+      this.elChapterBand = document.getElementById('progressChapterBand');
+      this.elHoverTip = document.getElementById('progressHoverTip');
+      this.elBtnProgressScope = document.getElementById('btnProgressScope');
       this.elTimeCur = document.getElementById('lblTimeCurrent');
       this.elTimeTot = document.getElementById('lblTimeTotal');
+      this.elGlobalTime = document.getElementById('lblGlobalTime');
       this.elNowPlaying = document.getElementById('lblNowPlaying');
       this.elBtnPlay = document.getElementById('btnPlayToggle');
       this.elBtnLoop = document.getElementById('btnLoopSentence');
@@ -381,6 +386,9 @@ window.ABPlayer = window.ABPlayer || {};
       const savedRate = this.settingsUI.prefs.playbackRate || 1.0;
       this.elSelRate.value = String(savedRate);
       this.player.setPlaybackRate(savedRate);
+      this.progressScope =
+        this.settingsUI.prefs.progressScope === 'full' ? 'full' : 'chapter';
+      this.showRemainingTime = Boolean(this.settingsUI.prefs.showRemainingTime);
 
       this._bindTopAndPlayerControls();
       this._bindDragAndDrop();
@@ -480,45 +488,98 @@ window.ABPlayer = window.ABPlayer || {};
         this.elBtnLoop.classList.toggle('active', Boolean(looped));
       });
 
+      const toggleScope = () => {
+        this.progressScope = this.progressScope === 'chapter' ? 'full' : 'chapter';
+        ns.Storage.savePrefs({ progressScope: this.progressScope });
+        this._renderProgressBar(
+          this.player.audio.currentTime || 0,
+          this.player.audio.duration || 0
+        );
+      };
+      this.elBtnProgressScope.addEventListener('click', toggleScope);
+      this.elGlobalTime.addEventListener('click', toggleScope);
+
+      this.elTimeTot.addEventListener('click', () => {
+        this.showRemainingTime = !this.showRemainingTime;
+        ns.Storage.savePrefs({ showRemainingTime: this.showRemainingTime });
+        this._renderProgressBar(
+          this.player.audio.currentTime || 0,
+          this.player.audio.duration || 0
+        );
+      });
+
+      this.elSliderWrap.addEventListener('mousemove', (e) => {
+        const rect = this.elSliderWrap.getBoundingClientRect();
+        if (!rect.width) return;
+        const ratio = (e.clientX - rect.left) / rect.width;
+        this._updateProgressHoverTip(ratio);
+      });
+
+      this.elSliderWrap.addEventListener('mouseleave', () => {
+        if (!this._isDraggingSlider) {
+          this.elHoverTip.classList.remove('visible');
+        }
+      });
+
+      // 鼠标悬停进度条时滚轮微调（默认 ±2 秒，按住 Shift 为 ±0.5 秒精调）
+      this.elSliderWrap.addEventListener(
+        'wheel',
+        (e) => {
+          if (!this.player.hasTrack()) return;
+          e.preventDefault();
+          const step = e.shiftKey ? 0.5 : 2.0;
+          const dir = e.deltaY < 0 ? 1 : -1;
+          const win = this._getProgressWindow();
+          let nextSec = (this.player.audio.currentTime || 0) + dir * step;
+          if (win.useChapterScope && win.winDur > 0) {
+            nextSec = Math.max(win.winStart, Math.min(win.winEnd - 0.05, nextSec));
+          }
+          this.player.seek(nextSec);
+        },
+        { passive: false }
+      );
+
       this.elSlider.addEventListener('input', () => {
         this._isDraggingSlider = true;
-        const dur = this.player.audio.duration || 0;
-        const previewSec = (Number(this.elSlider.value) / 1000) * dur;
-        this.elTimeCur.textContent = ns.Player.formatClock(previewSec);
+        const win = this._getProgressWindow();
+        const ratio = Number(this.elSlider.value) / 10000;
+        const relSec = ratio * win.winDur;
+        const previewAudioSec = win.winStart + relSec;
+
+        this.elSlider.style.setProperty('--progress-pct', `${(ratio * 100).toFixed(2)}%`);
+        this.elTimeCur.textContent = ns.Player.formatClock(relSec);
+        if (this.showRemainingTime && win.winDur > 0) {
+          this.elTimeTot.textContent =
+            '-' + ns.Player.formatClock(Math.max(0, win.winDur - relSec));
+        }
+        if (win.isSubChapter) {
+          if (win.useChapterScope && win.dur > 0) {
+            this.elGlobalTime.textContent = `全书 ${ns.Player.formatClock(previewAudioSec)} / ${ns.Player.formatClock(win.dur)}`;
+          } else if (!win.useChapterScope) {
+            const chapRel = Math.max(0, Math.min(win.chapDur, previewAudioSec - win.chapStart));
+            this.elGlobalTime.textContent = `本章 ${ns.Player.formatClock(chapRel)} / ${ns.Player.formatClock(win.chapDur)}`;
+          }
+        }
+        this._updateProgressHoverTip(ratio);
       });
 
       this.elSlider.addEventListener('change', () => {
-        const dur = this.player.audio.duration || 0;
-        const targetSec = (Number(this.elSlider.value) / 1000) * dur;
+        const win = this._getProgressWindow();
+        const ratio = Number(this.elSlider.value) / 10000;
+        const targetSec = win.winStart + ratio * win.winDur;
         this._isDraggingSlider = false;
+        this.elHoverTip.classList.remove('visible');
 
-        // 若是单文件大 .m4b 跨多章共享同一音轨，拖动总进度条到其他章节时间区间时自动翻到对应章节
-        if (this.book && this.player.currentTrack) {
-          const curCh = this.book.chapters[this.currentChapterIndex];
-          const curTid = this.player.currentTrack.id;
-          const outOfCurrent =
-            curCh &&
-            Number.isFinite(curCh.clipStart) &&
-            Number.isFinite(curCh.clipEnd) &&
-            (targetSec < curCh.clipStart - 2 || targetSec > curCh.clipEnd + 2);
-
-          if (outOfCurrent) {
-            const matchedCh = this.book.chapters.find(
-              (c) =>
-                c.audioTrackId === curTid &&
-                Number.isFinite(c.clipStart) &&
-                Number.isFinite(c.clipEnd) &&
-                targetSec >= c.clipStart - 1 &&
-                targetSec <= c.clipEnd + 1
-            );
-            if (matchedCh && matchedCh.index !== this.currentChapterIndex) {
-              const wasPlaying = !this.player.audio.paused;
-              this.openChapter(matchedCh.index, {
-                autoPlay: wasPlaying,
-                restoreTime: targetSec,
-              });
-              return;
-            }
+        // 若处于「全书总进度」模式且跨章节拖动到其他章节的时间范围，自动翻到对应章节
+        if (!win.useChapterScope && this.book && this.player.currentTrack) {
+          const matchedCh = this._findChapterAtGlobalAudioTime(targetSec);
+          if (matchedCh && matchedCh.index !== this.currentChapterIndex) {
+            const wasPlaying = !this.player.audio.paused;
+            this.openChapter(matchedCh.index, {
+              autoPlay: wasPlaying,
+              restoreTime: targetSec,
+            });
+            return;
           }
         }
 
@@ -874,9 +935,12 @@ window.ABPlayer = window.ABPlayer || {};
           if (ch && tr) {
             ch.audioTrackId = tr.id;
             if (ch.type === 'epub-html' && tr.cues && tr.cues.length) {
-              ns.Aligner.alignChapterWithCues(ch, tr.cues);
+              ns.Aligner.alignChapterWithCues(ch, tr.cues, tr.id);
             }
           }
+        }
+        if (ns.Aligner.refineSharedTrackChapterBounds) {
+          ns.Aligner.refineSharedTrackChapterBounds(this.book.chapters);
         }
       }
 
@@ -937,6 +1001,9 @@ window.ABPlayer = window.ABPlayer || {};
           track ? track.cues : [],
           track ? track.id : 'manual'
         );
+        if (ns.Aligner.refineSharedTrackChapterBounds) {
+          ns.Aligner.refineSharedTrackChapterBounds(this.book.chapters);
+        }
         this.readerUI.refreshTimedClasses();
       }
 
@@ -994,13 +1061,292 @@ window.ABPlayer = window.ABPlayer || {};
         track && saved.subtitleOffsets ? Number(saved.subtitleOffsets[track.id] || 0) : 0;
       this._updateOffsetDisplay(offset);
 
+      const bounds = this._resolveChapterBounds(chapter, track);
       this.player.setChapterSegments(chapter.segments);
       this.player.loadTrack(track, offset, autoPlay, startTime, {
-        clipStart: chapter.clipStart,
-        clipEnd: chapter.clipEnd,
+        clipStart: bounds.clipStart,
+        clipEnd: bounds.clipEnd,
       });
-      this.editorUI.setContext(chapter, track, startTime || chapter.clipStart || 0);
+      this.editorUI.setContext(chapter, track, startTime || bounds.clipStart || 0);
       this._refreshNowPlayingLabel(chapter, track);
+      this._renderProgressBar(
+        startTime || bounds.clipStart || 0,
+        this.player.audio.duration || 0
+      );
+    }
+
+    /**
+     * 解析当前章节在音频文件中的实际时间边界：
+     * 1) 多章节共享同一长音频（如无内嵌章节表的单文件 .m4b）-> 采用章节对齐边界 [chapter.clipStart, chapter.clipEnd]
+     * 2) .m4b 内嵌多章节切片（sharedMedia）-> 采用容器章节标记 [track.clipStart, track.clipEnd]
+     * 3) 单章手动绑定到一条明显更长的合集音频 -> 采用章节对齐子区间
+     * 4) 一章一音频文件（如 01.mp3）-> 整条音轨本身就是本章 [0, dur]，不截断片头片尾
+     */
+    _resolveChapterBounds(chapter, track, audioDuration = 0) {
+      if (!chapter || !track) {
+        return { clipStart: null, clipEnd: null, isSubChapter: false };
+      }
+      const metaDur =
+        Number(
+          track.m4bMeta?.duration ||
+            track.sharedMedia?.tracks?.[0]?.m4bMeta?.duration
+        ) || 0;
+      const dur =
+        Number.isFinite(audioDuration) && audioDuration > 0
+          ? audioDuration
+          : Number.isFinite(this.player?.audio?.duration) && this.player.audio.duration > 0
+            ? this.player.audio.duration
+            : metaDur;
+
+      const sharedCount = this.book
+        ? this.book.chapters.filter((c) => c.audioTrackId === track.id).length
+        : 1;
+
+      let rawStart = null;
+      let rawEnd = null;
+
+      if (sharedCount > 1 && Number.isFinite(chapter.clipStart) && Number.isFinite(chapter.clipEnd)) {
+        rawStart = chapter.clipStart;
+        rawEnd = chapter.clipEnd;
+      } else if (Number.isFinite(track.clipStart) && Number.isFinite(track.clipEnd)) {
+        rawStart = track.clipStart;
+        rawEnd = track.clipEnd;
+      } else if (Number.isFinite(chapter.clipStart) && Number.isFinite(chapter.clipEnd)) {
+        const span = chapter.clipEnd - chapter.clipStart;
+        if (
+          (dur > 0 && span > 0 && span < dur * 0.82 && dur - span > 90) ||
+          (dur === 0 && chapter.clipStart > 60)
+        ) {
+          rawStart = chapter.clipStart;
+          rawEnd = chapter.clipEnd;
+        }
+      }
+
+      if (Number.isFinite(rawStart) && Number.isFinite(rawEnd) && rawEnd > rawStart) {
+        const winStart = Math.max(0, rawStart);
+        const winEnd = dur > 0 ? Math.min(dur, Math.max(winStart + 0.5, rawEnd)) : rawEnd;
+        const isSubChapter =
+          dur > 0
+            ? winEnd - winStart < dur * 0.98 && dur - (winEnd - winStart) > 3
+            : Boolean(track.sharedMedia || sharedCount > 1 || winStart > 60);
+        if (isSubChapter) {
+          return { clipStart: winStart, clipEnd: winEnd, isSubChapter: true };
+        }
+      }
+
+      return { clipStart: null, clipEnd: null, isSubChapter: false };
+    }
+
+    _syncCurrentChapterBoundsToPlayer() {
+      if (!this.book) return;
+      const ch = this.book.chapters[this.currentChapterIndex];
+      const track =
+        ch && ch.audioTrackId
+          ? this.book.audioTracks.find((t) => t.id === ch.audioTrackId) || null
+          : null;
+      if (track && ns.Aligner.refineSharedTrackChapterBounds) {
+        ns.Aligner.refineSharedTrackChapterBounds(this.book.chapters, track.id);
+      }
+      const bounds = this._resolveChapterBounds(ch, track);
+      this.player.setClipBounds(bounds.clipStart, bounds.clipEnd);
+    }
+
+    _getProgressWindow(durationOverride = 0) {
+      const dur =
+        Number.isFinite(durationOverride) && durationOverride > 0
+          ? durationOverride
+          : Number.isFinite(this.player.audio.duration) && this.player.audio.duration > 0
+            ? this.player.audio.duration
+            : 0;
+      const ch = this.book ? this.book.chapters[this.currentChapterIndex] : null;
+      const track = this.player.currentTrack;
+      const bounds = this._resolveChapterBounds(ch, track, dur);
+
+      if (
+        dur > 0 &&
+        (bounds.clipStart !== this.player.activeClipStart ||
+          bounds.clipEnd !== this.player.activeClipEnd)
+      ) {
+        this.player.setClipBounds(bounds.clipStart, bounds.clipEnd);
+      }
+
+      const isSubChapter = bounds.isSubChapter;
+      const chapStart = isSubChapter ? bounds.clipStart : 0;
+      const chapEnd = isSubChapter
+        ? dur > 0
+          ? Math.min(dur, bounds.clipEnd)
+          : bounds.clipEnd
+        : dur;
+      const chapDur = Math.max(0, chapEnd - chapStart);
+
+      const useChapterScope = isSubChapter && this.progressScope === 'chapter';
+      const winStart = useChapterScope ? chapStart : 0;
+      const winEnd = useChapterScope ? chapEnd : dur;
+      const winDur = Math.max(0, winEnd - winStart);
+
+      return {
+        dur,
+        isSubChapter,
+        useChapterScope,
+        winStart,
+        winEnd,
+        winDur,
+        chapStart,
+        chapEnd,
+        chapDur,
+      };
+    }
+
+    _findChapterAtGlobalAudioTime(targetSec) {
+      if (!this.book || !this.player.currentTrack) return null;
+      const curTrack = this.player.currentTrack;
+      const sameAudioTrackIds = new Set([curTrack.id]);
+      if (curTrack.sharedMedia && Array.isArray(curTrack.sharedMedia.tracks)) {
+        for (const t of curTrack.sharedMedia.tracks) sameAudioTrackIds.add(t.id);
+      }
+      for (const ch of this.book.chapters) {
+        if (!ch.audioTrackId || !sameAudioTrackIds.has(ch.audioTrackId)) continue;
+        const tr = this.book.audioTracks.find((t) => t.id === ch.audioTrackId);
+        const b = this._resolveChapterBounds(ch, tr);
+        if (b.isSubChapter && targetSec >= b.clipStart - 0.5 && targetSec < b.clipEnd + 0.5) {
+          return ch;
+        }
+      }
+      return null;
+    }
+
+    _renderProgressBar(currentTime, duration) {
+      const win = this._getProgressWindow(duration);
+
+      if (win.isSubChapter) {
+        this.elBtnProgressScope.style.display = 'inline-flex';
+        this.elBtnProgressScope.textContent = win.useChapterScope ? '本章' : '全书';
+        this.elBtnProgressScope.classList.toggle('scope-full', !win.useChapterScope);
+        this.elBtnProgressScope.title = win.useChapterScope
+          ? '当前进度条已细化到本章区间，点击切换为全书总进度'
+          : '当前为全书总音频进度，点击细化回当前章节进度';
+
+        this.elGlobalTime.style.display = 'inline';
+        if (win.useChapterScope) {
+          this.elGlobalTime.textContent =
+            win.dur > 0
+              ? `全书 ${ns.Player.formatClock(currentTime)} / ${ns.Player.formatClock(win.dur)}`
+              : '';
+        } else {
+          const chapElapsed = Math.max(0, Math.min(win.chapDur, currentTime - win.chapStart));
+          this.elGlobalTime.textContent = `本章 ${ns.Player.formatClock(chapElapsed)} / ${ns.Player.formatClock(win.chapDur)}`;
+        }
+      } else {
+        this.elBtnProgressScope.style.display = 'none';
+        this.elGlobalTime.style.display = 'none';
+      }
+
+      if (win.isSubChapter && !win.useChapterScope && win.dur > 0) {
+        const leftPct = Math.max(0, Math.min(100, (win.chapStart / win.dur) * 100));
+        const widthPct = Math.max(0.4, Math.min(100 - leftPct, (win.chapDur / win.dur) * 100));
+        this.elChapterBand.style.display = 'block';
+        this.elChapterBand.style.left = `${leftPct.toFixed(2)}%`;
+        this.elChapterBand.style.width = `${widthPct.toFixed(2)}%`;
+      } else {
+        this.elChapterBand.style.display = 'none';
+      }
+
+      const relPos = Math.max(0, Math.min(win.winDur, currentTime - win.winStart));
+      this.elTimeCur.textContent = ns.Player.formatClock(relPos);
+      if (this.showRemainingTime && win.winDur > 0) {
+        this.elTimeTot.textContent =
+          '-' + ns.Player.formatClock(Math.max(0, win.winDur - relPos));
+      } else {
+        this.elTimeTot.textContent = ns.Player.formatClock(win.winDur);
+      }
+
+      const sliderMax = 10000;
+      const val = win.winDur > 0 ? Math.round((relPos / win.winDur) * sliderMax) : 0;
+      const clampedVal = Math.min(sliderMax, Math.max(0, val));
+      this.elSlider.value = String(clampedVal);
+      this.elSlider.style.setProperty('--progress-pct', `${(clampedVal / 100).toFixed(2)}%`);
+    }
+
+    _updateProgressHoverTip(ratio) {
+      if (!this.elHoverTip || !this.player.hasTrack()) return;
+      const clampedRatio = Math.max(0, Math.min(1, ratio));
+      const win = this._getProgressWindow();
+      if (win.winDur <= 0) {
+        this.elHoverTip.classList.remove('visible');
+        return;
+      }
+
+      const relSec = clampedRatio * win.winDur;
+      const globalSec = win.winStart + relSec;
+      const effSec = globalSec - this.player.subtitleOffset;
+
+      let timeLabel = '';
+      let targetCh = this.book ? this.book.chapters[this.currentChapterIndex] : null;
+
+      if (win.isSubChapter) {
+        if (win.useChapterScope) {
+          timeLabel = `${ns.Player.formatClock(relSec)} · 全书 ${ns.Player.formatClock(globalSec)}`;
+        } else {
+          const hitCh = this._findChapterAtGlobalAudioTime(globalSec);
+          if (hitCh) {
+            targetCh = hitCh;
+            const hitTr = this.book.audioTracks.find((t) => t.id === hitCh.audioTrackId);
+            const hb = this._resolveChapterBounds(hitCh, hitTr, win.dur);
+            const chapRel = hb.isSubChapter ? Math.max(0, globalSec - hb.clipStart) : globalSec;
+            const shortTitle =
+              hitCh.title.length > 16 ? hitCh.title.slice(0, 16) + '…' : hitCh.title;
+            timeLabel = `${ns.Player.formatClock(globalSec)} · ${shortTitle} (${ns.Player.formatClock(chapRel)})`;
+          } else {
+            timeLabel = ns.Player.formatClock(globalSec);
+          }
+        }
+      } else {
+        timeLabel = ns.Player.formatClock(relSec);
+      }
+
+      let previewText = '';
+      const segs = targetCh && Array.isArray(targetCh.segments) ? targetCh.segments : [];
+      let bestSeg = null;
+      let bestDist = Infinity;
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        if (s.start === null || s.end === null) continue;
+        if (effSec >= s.start - 0.15 && effSec <= s.end + 0.3) {
+          bestSeg = s;
+          bestDist = 0;
+          break;
+        }
+        const dist = effSec < s.start ? s.start - effSec : effSec - s.end;
+        if (dist < bestDist && dist <= 4.0) {
+          bestDist = dist;
+          bestSeg = s;
+        }
+      }
+      if (bestSeg && bestSeg.text) {
+        const clean = bestSeg.text.replace(/\s+/g, ' ').trim();
+        previewText = clean.length > 34 ? clean.slice(0, 34) + '…' : clean;
+      }
+
+      this.elHoverTip.innerHTML = '';
+      const spanTime = document.createElement('span');
+      spanTime.className = 'tip-time';
+      spanTime.textContent = timeLabel;
+      this.elHoverTip.appendChild(spanTime);
+
+      if (previewText) {
+        const spanTxt = document.createElement('span');
+        spanTxt.className = 'tip-text';
+        spanTxt.textContent = previewText;
+        this.elHoverTip.appendChild(spanTxt);
+      }
+
+      const wrapWidth = this.elSliderWrap.clientWidth || 300;
+      this.elHoverTip.classList.add('visible');
+      const tipWidth = this.elHoverTip.offsetWidth || 120;
+      const half = Math.min(wrapWidth / 2, tipWidth / 2);
+      const rawPx = clampedRatio * wrapWidth;
+      const clampedPx = Math.max(half, Math.min(wrapWidth - half, rawPx));
+      this.elHoverTip.style.left = `${clampedPx}px`;
     }
 
     jumpToLocation(chapterIndex, segIdx, time) {
@@ -1033,11 +1379,7 @@ window.ABPlayer = window.ABPlayer || {};
 
     _handleTimeSync(state) {
       if (!this._isDraggingSlider) {
-        this.elTimeCur.textContent = ns.Player.formatClock(state.currentTime);
-        this.elTimeTot.textContent = ns.Player.formatClock(state.duration);
-        const permille =
-          state.duration > 0 ? Math.round((state.currentTime / state.duration) * 1000) : 0;
-        this.elSlider.value = String(Math.min(1000, Math.max(0, permille)));
+        this._renderProgressBar(state.currentTime, state.duration);
       }
 
       this.readerUI.updateActiveSegment(
@@ -1354,6 +1696,7 @@ window.ABPlayer = window.ABPlayer || {};
       }
 
       this.readerUI.refreshTimedClasses();
+      this._syncCurrentChapterBoundsToPlayer();
       this.player.setChapterSegments(ch.segments);
       this.player.refreshSyncNow();
       this._refreshNowPlayingLabel(ch, track);
@@ -1383,6 +1726,7 @@ window.ABPlayer = window.ABPlayer || {};
       }
 
       this.readerUI.refreshTimedClasses();
+      this._syncCurrentChapterBoundsToPlayer();
       this.player.setChapterSegments(ch.segments);
       this.player.refreshSyncNow();
       this._refreshNowPlayingLabel(ch, track);
@@ -1406,6 +1750,7 @@ window.ABPlayer = window.ABPlayer || {};
         }
       }
       this.readerUI.refreshTimedClasses();
+      this._syncCurrentChapterBoundsToPlayer();
       this.player.setChapterSegments(ch.segments);
       this.player.refreshSyncNow();
       this._refreshNowPlayingLabel(ch, track);
@@ -1451,6 +1796,7 @@ window.ABPlayer = window.ABPlayer || {};
           if (anyPinSynced) {
             ns.Storage.saveChapterRevision(this.book.id, ch);
           }
+          this._syncCurrentChapterBoundsToPlayer();
           this.readerUI.refreshTimedClasses();
           this.player.timedSegments = ch.segments.filter(
             (s) => s.start !== null && s.end !== null
@@ -1495,6 +1841,7 @@ window.ABPlayer = window.ABPlayer || {};
         ns.Storage.saveChapterRevision(this.book.id, ch);
       }
 
+      this._syncCurrentChapterBoundsToPlayer();
       this.player.setChapterSegments(ch.segments);
       this.player.refreshSyncNow();
       this.sidebarUI.renderToc();

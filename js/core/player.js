@@ -61,6 +61,9 @@ window.ABPlayer = window.ABPlayer || {};
 
       this.activeSegIdx = -1;
       this.loopSegment = null; // { idx, start, end } | null
+      this.activeClipStart = null;
+      this.activeClipEnd = null;
+      this._clipEndFired = false;
       this._rafId = null;
 
       this._bindAudioEvents();
@@ -144,22 +147,35 @@ window.ABPlayer = window.ABPlayer || {};
       this._emitSync(true);
     }
 
+    setClipBounds(clipStart, clipEnd) {
+      this.activeClipStart = Number.isFinite(clipStart) ? clipStart : null;
+      this.activeClipEnd = Number.isFinite(clipEnd) ? clipEnd : null;
+      const eff = this.getEffectiveTime();
+      this._clipEndFired =
+        Number.isFinite(this.activeClipEnd) && this.activeClipEnd > 0
+          ? eff >= this.activeClipEnd
+          : false;
+    }
+
     loadTrack(track, offsetSec = 0, autoPlay = false, startTime = 0, chapterClip = null) {
       this.pause();
       this.loopSegment = null;
       this.subtitleOffset = Number(offsetSec) || 0;
-      this.activeClipStart =
+      const cs =
         chapterClip && Number.isFinite(chapterClip.clipStart)
           ? chapterClip.clipStart
           : track && Number.isFinite(track.clipStart)
             ? track.clipStart
             : null;
-      this.activeClipEnd =
+      const ce =
         chapterClip && Number.isFinite(chapterClip.clipEnd)
           ? chapterClip.clipEnd
           : track && Number.isFinite(track.clipEnd)
             ? track.clipEnd
             : null;
+      this.activeClipStart = cs;
+      this.activeClipEnd = ce;
+      this._clipEndFired = false;
 
       if (!track) {
         this.currentTrack = null;
@@ -252,6 +268,10 @@ window.ABPlayer = window.ABPlayer || {};
       const dur = this.audio.duration || 0;
       const clamped = Math.max(0, dur ? Math.min(sec, dur) : sec);
       this.audio.currentTime = clamped;
+      this._clipEndFired =
+        Number.isFinite(this.activeClipEnd) && this.activeClipEnd > 0
+          ? this.getEffectiveTime() >= this.activeClipEnd
+          : false;
       this._emitSync();
     }
 
@@ -352,15 +372,15 @@ window.ABPlayer = window.ABPlayer || {};
         return;
       }
       // 单文件多章节 M4B（或单文件 M4B 对齐多章 EPUB）：自然播放到达当前章节 clipEnd 时自动翻到下一章
-      if (
-        this.currentTrack &&
-        Number.isFinite(this.activeClipEnd) &&
-        this.activeClipEnd > 0 &&
-        this.getEffectiveTime() >= this.activeClipEnd &&
-        this.getEffectiveTime() <= this.activeClipEnd + 3.0
-      ) {
-        this.pause();
-        if (this.cb.onEnded) this.cb.onEnded();
+      if (this.currentTrack && Number.isFinite(this.activeClipEnd) && this.activeClipEnd > 0) {
+        const eff = this.getEffectiveTime();
+        if (eff < this.activeClipEnd - 0.05) {
+          this._clipEndFired = false;
+        } else if (!this._clipEndFired && eff >= this.activeClipEnd && eff <= this.activeClipEnd + 3.0) {
+          this._clipEndFired = true;
+          this.pause();
+          if (this.cb.onEnded) this.cb.onEnded();
+        }
       }
     }
 
@@ -409,6 +429,8 @@ window.ABPlayer = window.ABPlayer || {};
           forceHighlightRefresh: Boolean(forceChanged),
           loopSegIdx: this.loopSegment ? this.loopSegment.idx : -1,
           offset: this.subtitleOffset,
+          clipStart: this.activeClipStart,
+          clipEnd: this.activeClipEnd,
         });
       }
     }

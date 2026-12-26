@@ -185,6 +185,8 @@ window.ABPlayer = window.ABPlayer || {};
     }
     chapter.alignedCount = chapter.segments.filter((s) => s.start !== null).length;
     chapter.companionCount = 0;
+    chapter._rawClipStart = null;
+    chapter._rawClipEnd = null;
     chapter.clipStart = null;
     chapter.clipEnd = null;
   }
@@ -637,9 +639,13 @@ window.ABPlayer = window.ABPlayer || {};
     chapter.alignedCount = aligned;
     chapter.companionCount = companion;
     if (aligned > 0 && Number.isFinite(minStart) && Number.isFinite(maxEnd)) {
-      chapter.clipStart = Math.max(0, minStart - 0.3);
-      chapter.clipEnd = maxEnd + 0.5;
+      chapter._rawClipStart = Math.max(0, minStart - 0.3);
+      chapter._rawClipEnd = maxEnd + 0.5;
+      chapter.clipStart = chapter._rawClipStart;
+      chapter.clipEnd = chapter._rawClipEnd;
     } else {
+      chapter._rawClipStart = null;
+      chapter._rawClipEnd = null;
       chapter.clipStart = null;
       chapter.clipEnd = null;
     }
@@ -822,6 +828,8 @@ window.ABPlayer = window.ABPlayer || {};
         ch.audioTrackId = dominantTrackId;
         applyChapterMatchesAndBilingualLinks(ch, segSlice, cleanedMatches, audioMode);
       }
+
+      refineSharedTrackChapterBounds(chapters);
     }
 
     // 对无字幕音轨（纯音频伴读）做标题/编号补充配对（自动避开明显的封面/版权/目录等前置页）
@@ -878,6 +886,52 @@ window.ABPlayer = window.ABPlayer || {};
     }
   }
 
+  /**
+   * 当多个 EPUB 章节共享同一条长音轨（如无内嵌章节表的单文件 .m4b）时，
+   * 校准相邻章节的 clipStart / clipEnd 边界：消除首尾缓冲微重叠，并将章节间短暂停顿或章末未命中尾句平滑衔接至下一章开头。
+   */
+  function refineSharedTrackChapterBounds(chapters, filterTrackId = null) {
+    if (!Array.isArray(chapters) || chapters.length < 2) return;
+    const byTrack = new Map();
+    for (const ch of chapters) {
+      if (!ch.audioTrackId) continue;
+      if (filterTrackId && ch.audioTrackId !== filterTrackId) continue;
+      const rs = Number.isFinite(ch._rawClipStart) ? ch._rawClipStart : ch.clipStart;
+      const re = Number.isFinite(ch._rawClipEnd) ? ch._rawClipEnd : ch.clipEnd;
+      if (!Number.isFinite(rs) || !Number.isFinite(re)) continue;
+      ch._rawClipStart = rs;
+      ch._rawClipEnd = re;
+      if (!byTrack.has(ch.audioTrackId)) byTrack.set(ch.audioTrackId, []);
+      byTrack.get(ch.audioTrackId).push(ch);
+    }
+
+    for (const group of byTrack.values()) {
+      for (const ch of group) {
+        ch.clipStart = ch._rawClipStart;
+        ch.clipEnd = ch._rawClipEnd;
+      }
+      if (group.length < 2) continue;
+
+      group.sort((a, b) => a.clipStart - b.clipStart || a.index - b.index);
+
+      if (group[0].clipStart > 0 && group[0].clipStart <= 25) {
+        group[0].clipStart = 0;
+      }
+
+      for (let i = 0; i < group.length - 1; i++) {
+        const cur = group[i];
+        const next = group[i + 1];
+        if (next.clipStart <= cur.clipStart + 0.5) continue;
+
+        if (cur.clipEnd > next.clipStart) {
+          cur.clipEnd = Math.max(cur.clipStart + 0.5, next.clipStart);
+        } else if (next.clipStart - cur.clipEnd <= 90) {
+          cur.clipEnd = next.clipStart;
+        }
+      }
+    }
+  }
+
   ns.Aligner = {
     analyzeScript,
     detectAudioScriptMode,
@@ -885,5 +939,6 @@ window.ABPlayer = window.ABPlayer || {};
     clearExternalAlignment,
     alignChapterWithCues,
     autoBindTracksToEpubChapters,
+    refineSharedTrackChapterBounds,
   };
 })(window.ABPlayer);

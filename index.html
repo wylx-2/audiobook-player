@@ -328,16 +328,39 @@
       <!-- 底部有声同步控制栏（纯无音频电子书模式下自动隐藏） -->
       <footer class="playerbar" id="playerBar">
         <div class="player-progress-row">
+          <button
+            type="button"
+            class="progress-scope-btn"
+            id="btnProgressScope"
+            title="当前进度条已细化到本章区间，点击切换为全书总进度"
+            style="display: none"
+          >
+            本章
+          </button>
           <span class="time-label" id="lblTimeCurrent">00:00</span>
-          <input
-            type="range"
-            class="progress-slider"
-            id="sliderProgress"
-            min="0"
-            max="1000"
-            value="0"
-          />
-          <span class="time-label right" id="lblTimeTotal">00:00</span>
+          <div class="progress-slider-wrap" id="progressSliderWrap">
+            <div class="progress-chapter-band" id="progressChapterBand"></div>
+            <input
+              type="range"
+              class="progress-slider"
+              id="sliderProgress"
+              min="0"
+              max="10000"
+              value="0"
+            />
+            <div class="progress-hover-tip" id="progressHoverTip"></div>
+          </div>
+          <span
+            class="time-label right clickable"
+            id="lblTimeTotal"
+            title="点击切换显示总时长 / 剩余时长"
+          >00:00</span>
+          <span
+            class="global-time-hint"
+            id="lblGlobalTime"
+            title="点击切换「本章细化进度」与「全书总进度」"
+            style="display: none"
+          ></span>
         </div>
 
         <div class="player-controls-row">

@@ -22,6 +22,8 @@ window.ABPlayer = window.ABPlayer || {};
     showTimestamps: true,
     maskSubtext: false,
     playbackRate: 1.0,
+    progressScope: 'chapter', // 'chapter' | 'full'
+    showRemainingTime: false,
   };
 
   function safeGet(key, fallback) {
