@@ -251,10 +251,21 @@ window.ABPlayer = window.ABPlayer || {};
           span.appendChild(n);
         }
         newChildren.push(span);
+        // 短句或署名若带有振假名，保留另一种读法，供纯假名字幕整句核对。
+        let reading;
+        if (clean.length <= 64 && span.querySelector('ruby rt')) {
+          const copy = span.cloneNode(true);
+          for (const ruby of copy.querySelectorAll('ruby')) {
+            const kana = Array.from(ruby.querySelectorAll('rt'), e => e.textContent).join('').trim();
+            if (kana) ruby.replaceWith(kana);
+          }
+          reading = copy.textContent.replace(/\s+/g, '');
+        }
         segments.push({
           idx,
           id: 'seg-' + idx,
           text: clean,
+          reading,
           start: null,
           end: null,
         });
@@ -391,7 +402,10 @@ window.ABPlayer = window.ABPlayer || {};
       if (el.closest('.ab-seg')) continue;
       const plain = extractBaseText(el).trim();
       if (!plain) continue;
+      const first = segments.length;
       wrapBlockIntoSegments(el, doc, segments, smilMap);
+      // 使用原始段落首句的编号作为稳定标识，供双语段落配对使用。
+      for (let i = first; i < segments.length; i++) segments[i].blockIdx = first;
     }
 
     // 若整章直接由裸文本写在 body 下（极端简陋的 EPUB）

@@ -47,6 +47,28 @@ window.ABPlayer = window.ABPlayer || {};
     return URL.createObjectURL(file);
   }
 
+  // 书页、校对列表和进度预览使用同一边界。相邻字幕交接时优先新一句。
+  function findTimedIndex(list, time) {
+    let lo = 0, hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid].start <= time + 1e-6) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 && time < list[lo - 1].end ? lo - 1 : -1;
+  }
+
+  // 跨句的同一条字幕只入时间轴一次。保留字幕间的停顿，不用整句起止时间填满间隙。
+  function timelineFor(segments) {
+    const list = [];
+    for (const s of segments) {
+      if (s.parts?.length) {
+        for (const part of s.parts) if (part.idx === s.idx) list.push(part);
+      } else if (Number.isFinite(s.start) && s.end > s.start) list.push(s);
+    }
+    return list.sort((a, b) => a.start - b.start || Number(!!a.manualLock) - Number(!!b.manualLock));
+  }
+
   class AudioSyncController {
     constructor(callbacks) {
       this.cb = callbacks || {};
@@ -131,12 +153,12 @@ window.ABPlayer = window.ABPlayer || {};
 
     setChapterSegments(segments, preserveLoopIdx = -1) {
       this.segments = segments || [];
-      this.timedSegments = this.segments.filter(
-        (s) => s.start !== null && s.end !== null
-      );
+      this.timedSegments = timelineFor(this.segments);
+      this.activePart = null;
       this.activeSegIdx = -1;
-      if (preserveLoopIdx >= 0 && this.segments[preserveLoopIdx]?.start !== null) {
-        this.loopSegment = this.segments[preserveLoopIdx];
+      if (preserveLoopIdx >= 0 && Number.isFinite(this.segments[preserveLoopIdx]?.start)) {
+        const seg = this.segments[preserveLoopIdx];
+        this.loopSegment = seg.parts?.find(p => p.start === this.loopSegment?.start) || seg.parts?.[0] || seg;
       } else {
         this.loopSegment = null;
       }
@@ -282,7 +304,8 @@ window.ABPlayer = window.ABPlayer || {};
 
     seekToSegment(seg, autoPlay = true) {
       if (!seg || seg.start === null || !this.hasTrack()) return;
-      if (this.loopSegment && this.loopSegment.idx !== seg.idx) {
+      seg = seg.parts?.[0] || seg;
+      if (this.loopSegment && this.loopSegment !== seg) {
         // 若处于单句循环模式，点击新句子时自动将循环焦点切到新句
         this.loopSegment = seg;
       }
@@ -296,13 +319,12 @@ window.ABPlayer = window.ABPlayer || {};
     stepSentence(direction) {
       if (!this.timedSegments.length || !this.hasTrack()) return null;
       const eff = this.getEffectiveTime();
-      let curPos = this.timedSegments.findIndex((s) => s.idx === this.activeSegIdx);
+      let curPos = this.activePart ? this.timedSegments.indexOf(this.activePart)
+        : this.timedSegments.findIndex((s) => s.idx === this.activeSegIdx);
       if (curPos === -1) {
-        // 若当前处于静音间隙，找最近的一句
-        curPos = this.timedSegments.findIndex((s) => s.start > eff);
-        if (curPos === -1) curPos = this.timedSegments.length - 1;
-        else if (direction < 0) curPos = Math.max(0, curPos - 1);
-        else curPos = Math.max(0, curPos - 1);
+        // 停顿中向后回到刚读完的字幕，向前跳到下一条。
+        const next = this.timedSegments.findIndex((s) => s.start > eff);
+        curPos = (next < 0 ? this.timedSegments.length : next) - (direction > 0 ? 1 : 0);
       }
       const nextPos = Math.max(
         0,
@@ -322,7 +344,7 @@ window.ABPlayer = window.ABPlayer || {};
         this._emitSync();
         return null;
       }
-      let target = this.segments.find((s) => s.idx === this.activeSegIdx && s.start !== null);
+      let target = this.activePart || this.segments.find((s) => s.idx === this.activeSegIdx && s.start !== null);
       if (!target) {
         const eff = this.getEffectiveTime();
         target =
@@ -385,31 +407,9 @@ window.ABPlayer = window.ABPlayer || {};
     }
 
     _findActiveSegIdx(effTime) {
-      if (this.loopSegment) {
-        return this.loopSegment.idx;
-      }
-      const list = this.timedSegments;
-      if (!list.length) return -1;
-
-      // 二分查找最后一个 start <= effTime 的句段
-      let lo = 0;
-      let hi = list.length - 1;
-      let candidate = -1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        if (list[mid].start <= effTime + 0.03) {
-          candidate = mid;
-          lo = mid + 1;
-        } else {
-          hi = mid - 1;
-        }
-      }
-      if (candidate === -1) return -1;
-      const seg = list[candidate];
-      if (effTime <= seg.end + 0.12) {
-        return seg.idx;
-      }
-      return -1;
+      const current = this.loopSegment || this.timedSegments[findTimedIndex(this.timedSegments, effTime)];
+      this.activePart = current?.pieces ? current : null;
+      return current?.idx ?? -1;
     }
 
     _emitSync(forceChanged = false) {
@@ -417,6 +417,7 @@ window.ABPlayer = window.ABPlayer || {};
       const duration = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
       const effectiveTime = this.getEffectiveTime();
       const prevIdx = this.activeSegIdx;
+      const prevPart = this.activePart;
       this.activeSegIdx = this._findActiveSegIdx(effectiveTime);
 
       if (this.cb.onTimeSync) {
@@ -425,7 +426,8 @@ window.ABPlayer = window.ABPlayer || {};
           duration,
           effectiveTime,
           activeSegIdx: this.activeSegIdx,
-          segChanged: forceChanged || prevIdx !== this.activeSegIdx,
+          activePart: this.activePart,
+          segChanged: forceChanged || prevIdx !== this.activeSegIdx || prevPart !== this.activePart,
           forceHighlightRefresh: Boolean(forceChanged),
           loopSegIdx: this.loopSegment ? this.loopSegment.idx : -1,
           offset: this.subtitleOffset,
@@ -438,6 +440,8 @@ window.ABPlayer = window.ABPlayer || {};
 
   ns.Player = {
     AudioSyncController,
+    findTimedIndex,
+    timelineFor,
     formatClock,
   };
 })(window.ABPlayer);

@@ -15,9 +15,10 @@ window.ABPlayer = window.ABPlayer || {};
 
   function secToEditableStr(sec) {
     const s = Math.max(0, Number.isFinite(sec) ? sec : 0);
-    const hrs = Math.floor(s / 3600);
-    const mins = Math.floor((s % 3600) / 60);
-    const rem = (s % 60).toFixed(2).padStart(5, '0');
+    const ms = Math.round(s * 1000);
+    const hrs = Math.floor(ms / 3600000);
+    const mins = Math.floor(ms / 60000) % 60;
+    const rem = ((ms % 60000) / 1000).toFixed(3).padStart(6, '0');
     if (hrs > 0) {
       return `${hrs}:${String(mins).padStart(2, '0')}:${rem}`;
     }
@@ -28,7 +29,7 @@ window.ABPlayer = window.ABPlayer || {};
     const clean = String(str || '').trim().replace(',', '.');
     if (!clean) return null;
     const parts = clean.split(':').map(Number);
-    if (parts.some((n) => Number.isNaN(n))) return null;
+    if (parts.length > 3 || parts.some((n) => !Number.isFinite(n))) return null;
     if (parts.length === 3) return Math.max(0, parts[0] * 3600 + parts[1] * 60 + parts[2]);
     if (parts.length === 2) return Math.max(0, parts[0] * 60 + parts[1]);
     return Math.max(0, parts[0]);
@@ -49,6 +50,9 @@ window.ABPlayer = window.ABPlayer || {};
       this.elEpubSegBox = document.getElementById('edEpubSegBox');
       this.elBookSegStatus = document.getElementById('edBookSegStatus');
       this.elBookSegText = document.getElementById('edBookSegText');
+      this.elFollow = document.getElementById('edFollow');
+      this.history = [];
+      this._selection = null;
 
       // 字幕条编辑控件
       this.elText = document.getElementById('edCueText');
@@ -72,12 +76,45 @@ window.ABPlayer = window.ABPlayer || {};
     }
 
     _bindEvents() {
-      document.addEventListener('selectionchange', () => {
+      this.elFollow.addEventListener('change', () => {
+        if (this.elFollow.checked) this._followPlayback(this.cb.getCurrentAudioTime(), true);
+      });
+      this.elDock.addEventListener('focusin', (e) => {
+        if (e.target.matches('textarea, input[type="text"]')) this.holdSelection();
+      });
+      this.elDock.addEventListener('click', (e) => {
+        if (e.target.closest('button') && !e.target.closest('#edBtnClose, #edBtnSaveFile')) this.holdSelection();
+      }, true);
+
+      const page = document.getElementById('bookPage');
+      const capture = () => {
         const sel = window.getSelection();
-        if (!sel || !sel.rangeCount) return;
-        const txt = sel.toString().trim();
-        if (txt && document.getElementById('bookPage')?.contains(sel.anchorNode)) {
-          this._lastPageSelection = txt.replace(/\s+/g, ' ');
+        if (!sel?.rangeCount || sel.isCollapsed || !page.contains(sel.anchorNode) || !page.contains(sel.focusNode)) return;
+        if (!this.isOpen || this.chapter?.type !== 'epub-html') {
+          this._lastPageSelection = sel.toString().replace(/\s+/g, ' ').trim();
+          return;
+        }
+        const range = ns.EpubRange.selectedRange(page.querySelector('.epub-body'), sel.getRangeAt(0));
+        if (!range) return;
+        this.holdSelection();
+        this._selection = range;
+        this._lastPageSelection = range.text;
+        this.selectedBookSegIdx = range.first.idx;
+        this.cb.onEditingSegmentChange(range.first.idx, false);
+        this._refreshBookSegUI();
+      };
+      let frame;
+      document.addEventListener('selectionchange', () => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(capture);
+      });
+      page.addEventListener('pointerup', capture);
+      page.addEventListener('pointerdown', () => {
+        if (this.isOpen && this.chapter?.type === 'epub-html') {
+          this.holdSelection();
+          this._selection = null;
+          this._lastPageSelection = '';
+          this._refreshBookSegUI();
         }
       });
 
@@ -101,7 +138,9 @@ window.ABPlayer = window.ABPlayer || {};
         if (!this.chapter || this.selectedBookSegIdx < 0) return;
         const newText = this.elBookSegText.value;
         if (this.cb.onEditBookSegmentText) {
+          this._selection = null;
           this.cb.onEditBookSegmentText(this.selectedBookSegIdx, newText);
+          this._refreshActions();
         }
       });
 
@@ -117,59 +156,42 @@ window.ABPlayer = window.ABPlayer || {};
         const seg = this._getCurrentBookSeg();
         const cue = this._getCurrentCue();
         if (!seg || !cue) return;
-        this.elText.value = seg.text;
+        this.elText.value = this._selection?.text || seg.text;
         this._applyFormToCurrentCue(true);
       });
 
-      document.getElementById('edBtnBindCueToSeg').addEventListener('click', () => {
-        const seg = this._getCurrentBookSeg();
-        const cue = this._getCurrentCue();
-        if (!seg) {
-          alert('请先在上方书页点击选择一句需要绑定的文字。');
-          return;
-        }
-        if (!cue) {
-          alert('请先在左侧列表选择一条字幕（若无对应字幕，可点击右侧「➕ 按当前秒补录字幕并绑定」）。');
-          return;
-        }
-        if (this.cb.onPinBookSegmentToCue) {
-          this.cb.onPinBookSegmentToCue(seg.idx, this.selectedCueIdx, cue);
-        }
-        this._refreshBookSegUI();
+      document.getElementById('edBtnBindCueToSeg').addEventListener('click', () => this.bind(false));
+      document.getElementById('edBtnBindNext').addEventListener('click', () => this.bind(true));
+      document.getElementById('edBtnUndo').addEventListener('click', () => this.undo());
+      document.getElementById('edBtnUnlock').addEventListener('click', () => {
+        this.cb.onChangeManualMark(this.selectedBookSegIdx, false);
+        this.selectBookSegment(this.selectedBookSegIdx);
+        this.feedback('已恢复本句的自动对齐。');
       });
-
       document.getElementById('edBtnCreateCueFromSeg').addEventListener('click', () => {
         const seg = this._getCurrentBookSeg();
-        if (!seg) {
-          alert('请先在上方书页点击选择一句未对齐的文字。');
-          return;
-        }
-        this._createCueForBookSegment(seg);
+        if (seg) this._createCueForBookSegment(seg);
       });
-
       document.getElementById('edBtnSkipBookSeg').addEventListener('click', () => {
         const seg = this._getCurrentBookSeg();
         if (!seg) return;
-        if (this.cb.onSkipBookSegment) {
-          this.cb.onSkipBookSegment(seg.idx);
-        }
-        this._refreshBookSegUI();
+        this.cb.onChangeManualMark(seg.idx, !seg.manualSkip);
+        this.selectBookSegment(seg.idx);
       });
-
       document.getElementById('edBtnResetLocks').addEventListener('click', () => {
-        if (!this.chapter) return;
-        if (this.cb.onResetChapterManualLocks) {
-          this.cb.onResetChapterManualLocks();
-        }
-        this._refreshBookSegUI();
+        if (!this.chapter || !confirm('取消本章所有手动绑定和跳过标记？书页文字与字幕文件会保留。')) return;
+        this.cb.onResetChapterManualLocks();
+        this.selectBookSegment(this.selectedBookSegIdx);
+        this.feedback('本章已恢复自动对齐，可撤销。');
       });
+      this.elBookSegText.addEventListener('blur', () => { this._editingText = false; });
 
       // ============ 字幕条 (.srt / .lrc) 文本与时间轴修订事件 ============
       this.elText.addEventListener('input', () => this._applyFormToCurrentCue(false));
       this.elSubText.addEventListener('input', () => this._applyFormToCurrentCue(false));
 
       this.elText.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
           e.preventDefault();
           this._applyFormToCurrentCue(true);
           if (this.track && this.selectedCueIdx + 1 < this.track.cues.length) {
@@ -239,6 +261,7 @@ window.ABPlayer = window.ABPlayer || {};
           this.cb.onCuesStructuralChange(this.track, this.selectedCueIdx);
         }
         this._refreshBookSegUI();
+        this.feedback(`本章已重新对齐 ${this.chapter.alignedCount} 句，已保留手动绑定。`);
       });
 
       document.getElementById('edBtnSaveFile').addEventListener('click', () => {
@@ -251,6 +274,94 @@ window.ABPlayer = window.ABPlayer || {};
           e.returnValue = '';
         }
       });
+    }
+
+    holdSelection() {
+      this.elFollow.checked = false;
+    }
+
+    _followPlayback(time, scroll = false) {
+      const idx = this._findCueIdxAtTime(time);
+      let active = this.cb.getActiveBookSegIdx();
+      if (idx >= 0) this.selectCue(idx);
+      else if (this.track?.cues.length) this.focusCueNearTime(time);
+      else this._clearForm();
+      if (this.chapter?.segments.length) {
+        if (active < 0 && this._getCurrentCue()) {
+          const cueTime = this._getCurrentCue().start;
+          active = this.chapter.segments.findIndex((s) => s.start <= cueTime && s.end > cueTime);
+        }
+        this.selectBookSegment(active >= 0 ? active : Math.max(0, this.selectedBookSegIdx), scroll);
+      } else {
+        this._refreshBookSegUI();
+      }
+    }
+
+    feedback(text) {
+      const hint = document.getElementById('edAlignHint');
+      hint.classList.add('feedback');
+      hint.textContent = this.saveFailed ? '浏览器存储空间不足，书页修改仅在本次打开期间有效。' : text;
+      hint.title = hint.textContent;
+    }
+
+    updateUndo() {
+      document.getElementById('edBtnUndo').disabled = !this.history.length;
+    }
+
+    undo() {
+      if (!this.history.length) return;
+      this.holdSelection();
+      this.cb.onUndoBookEdit();
+      this.feedback('已撤销上一次书页修改。');
+    }
+
+    bind(advance) {
+      const cue = this._getCurrentCue();
+      if (!cue || !this._getCurrentBookSeg()) return;
+      const idx = this.selectedCueIdx;
+      const result = this.cb.onPinBookSegmentToCue(this.selectedBookSegIdx, idx, cue, this._selection);
+      if (!result) return;
+      const { start, end } = result;
+      let next = end + 1;
+      const segs = this.chapter.segments;
+      while (next < segs.length && (segs[next].manualSkip || segs[next].manualJoin ||
+        segs[next].isTranslation)) next++;
+      const move = advance && idx + 1 < this.track.cues.length && next < segs.length;
+      this.selectBookSegment(move ? next : start, move);
+      if (move) this.selectCue(idx + 1);
+      const label = start === end ? '#' + (start + 1) : '#' + (start + 1) + '–' + (end + 1);
+      this.feedback(`字幕 #${idx + 1} 已绑定原文 ${label}，${move ? '已选中下一组。' : '可试听或撤销。'}`);
+      return true;
+    }
+
+    _refreshActions() {
+      const seg = this._getCurrentBookSeg();
+      const cue = this._getCurrentCue();
+      const range = this._selection;
+      const button = document.getElementById('edBtnBindCueToSeg');
+      button.disabled = !seg || !cue;
+      button.textContent = !seg || !cue ? '绑定高亮' :
+        `绑定 #${this.selectedCueIdx + 1} → ${range ? '选区' : '原文 #' + (seg.idx + 1)}`;
+      document.getElementById('edBtnBindNext').disabled = button.disabled;
+      document.getElementById('edBtnAudition').disabled = !cue;
+      document.getElementById('edBtnRealign').disabled = !cue || this.chapter?.type !== 'epub-html';
+      document.getElementById('edBtnSplitBookSeg').disabled = !seg;
+      document.getElementById('edBtnMergeBookSeg').disabled = !seg || seg.idx >= this.chapter.segments.length - 1;
+      document.getElementById('edBtnUnlock').disabled = !seg || !(seg.manualLock || seg.manualSkip || seg.manualJoin);
+      document.getElementById('edBtnSkipBookSeg').textContent = seg?.manualSkip ? '取消跳过' : '跳过本句';
+      document.getElementById('edBtnPrevBookSeg').disabled = !seg || seg.idx <= 0;
+      document.getElementById('edBtnNextBookSeg').disabled = !seg || seg.idx + 1 >= this.chapter.segments.length;
+      document.getElementById('edBtnCreateCueFromSeg').disabled = !this.track || !seg;
+      document.getElementById('edBtnCopySegToCue').disabled = !cue || !seg;
+      this.updateUndo();
+      const hint = document.getElementById('edAlignHint');
+      hint.classList.remove('feedback');
+      hint.textContent = range ? '选区 · ' + range.text :
+        !this.track ? '可修订原文。关联音频后可绑定字幕。' :
+        !cue ? '点原文，再按当前播放时间补录一条字幕。' :
+        '选左侧字幕，再点选一句或拖选原文。绑定自动保存在本浏览器，原文和字幕文字不变。';
+      hint.title = hint.textContent;
+      if (this.saveFailed) this.feedback('');
     }
 
     hasUnsavedChanges() {
@@ -275,24 +386,17 @@ window.ABPlayer = window.ABPlayer || {};
       this._updateEpubBoxVisibility();
       this.renderCueList();
 
-      if (this.playingCueIdx >= 0) {
-        this.selectCue(this.playingCueIdx, false);
-      } else if (this.selectedCueIdx < 0 && this.track?.cues?.length) {
-        this.selectCue(0, false);
-      }
-
-      if (this.chapter && this.selectedBookSegIdx < 0 && this.chapter.segments.length) {
-        const activeSeg = this.cb.getActiveBookSegIdx ? this.cb.getActiveBookSegIdx() : -1;
-        this.selectBookSegment(activeSeg >= 0 ? activeSeg : 0, false);
-      } else if (this.selectedBookSegIdx >= 0) {
-        this._refreshBookSegUI();
-        if (this.cb.onEditingSegmentChange) {
-          this.cb.onEditingSegmentChange(this.selectedBookSegIdx, false);
-        }
-      }
+      this.elFollow.checked = true;
+      this._followPlayback(this.cb.getCurrentAudioTime(), true);
     }
 
     setContext(chapter, track, initialTimeSec = 0) {
+      this._lastPageSelection = '';
+      this._selection = null;
+      this._editingText = false;
+      this.saveFailed = false;
+      this.history.length = 0;
+      this.elFollow.checked = true;
       this.chapter = chapter || null;
       this.track = track || null;
       this.selectedCueIdx = -1;
@@ -312,26 +416,19 @@ window.ABPlayer = window.ABPlayer || {};
 
       if (this.isOpen) {
         this.renderCueList();
-        if (track && track.cues.length > 0) {
-          if (initialTimeSec > 0) {
-            this.focusCueNearTime(initialTimeSec, false);
-          } else {
-            this.selectCue(0, false);
-          }
-        } else {
-          this._clearForm();
-        }
-        if (chapter && chapter.segments.length > 0) {
-          this.selectBookSegment(0, false);
-        } else {
-          this._refreshBookSegUI();
-        }
+        this._followPlayback(initialTimeSec);
       }
     }
 
     _updateEpubBoxVisibility() {
       const isEpub = Boolean(this.chapter && this.chapter.type === 'epub-html');
       this.elEpubSegBox.style.display = isEpub ? 'flex' : 'none';
+      const audition = document.getElementById('edBtnAudition');
+      const actions = this.elEpubSegBox.querySelector('.align-actions');
+      if (isEpub) actions.prepend(audition);
+      else document.getElementById('edTimingRow').append(audition);
+      document.getElementById('edBtnRealign').disabled = !this.track?.cues?.length || !isEpub;
+      document.getElementById('edBtnSaveFile').disabled = !this.track;
     }
 
     _getCurrentBookSeg() {
@@ -340,6 +437,9 @@ window.ABPlayer = window.ABPlayer || {};
     }
 
     selectBookSegment(segIdx, scrollPage = false) {
+      if (this._selection) window.getSelection()?.removeAllRanges();
+      this._selection = null;
+      this._editingText = false;
       if (!this.chapter || !this.chapter.segments.length) {
         this.selectedBookSegIdx = -1;
         this._refreshBookSegUI();
@@ -352,17 +452,11 @@ window.ABPlayer = window.ABPlayer || {};
       if (this.cb.onEditingSegmentChange) {
         this.cb.onEditingSegmentChange(clamped, scrollPage);
       }
-
-      // 若该书页句已有对齐时间戳，同步在左侧字幕列表中高亮最接近的那条字幕
-      const seg = this.chapter.segments[clamped];
-      const refTime = seg ? (seg.start !== null ? seg.start : seg.seekStart) : null;
-      if (refTime !== null && refTime !== undefined && this.track?.cues?.length) {
-        this.focusCueNearTime(refTime, false);
-      }
     }
 
     _refreshBookSegUI() {
       const seg = this._getCurrentBookSeg();
+      this._refreshActions();
       if (!seg) {
         this.elBookSegStatus.textContent = '未选中书页句（点击上方书页任意句子即可选中）';
         this.elBookSegText.value = '';
@@ -371,9 +465,11 @@ window.ABPlayer = window.ABPlayer || {};
 
       let stateTag = '未对齐';
       if (seg.manualSkip) {
-        stateTag = '🚫已跳过';
+        stateTag = '已跳过';
+      } else if (seg.manualJoin) {
+        stateTag = '与 #' + (seg.companionOf + 1) + ' 同步';
       } else if (seg.start !== null) {
-        const lockIcon = seg.manualLock ? '📌已锁定 ' : '✓已对齐 ';
+        const lockIcon = seg.manualLock ? '已绑定 ' : '';
         stateTag = `${lockIcon}${secToEditableStr(seg.start)}~${secToEditableStr(seg.end)}`;
       } else if (seg.seekStart !== null && seg.seekStart !== undefined) {
         stateTag = `译文联动 → #${(seg.companionOf ?? 0) + 1}`;
@@ -391,7 +487,7 @@ window.ABPlayer = window.ABPlayer || {};
       const full = this.elBookSegText.value;
       let caret = this.elBookSegText.selectionStart;
       if (!caret || caret <= 0 || caret >= full.length) {
-        caret = Math.floor(full.length / 2);
+        return this.feedback('请先在原文输入框中将光标放在要拆开的位置。');
       }
       const leftText = full.slice(0, caret).trim();
       const rightText = full.slice(caret).trim();
@@ -400,8 +496,7 @@ window.ABPlayer = window.ABPlayer || {};
         return;
       }
       if (this.cb.onSplitBookSegment) {
-        this.cb.onSplitBookSegment(seg.idx, leftText, rightText);
-        this.selectBookSegment(seg.idx, false);
+        if (this.cb.onSplitBookSegment(seg.idx, leftText, rightText)) this.selectBookSegment(seg.idx);
       }
     }
 
@@ -409,8 +504,7 @@ window.ABPlayer = window.ABPlayer || {};
       const seg = this._getCurrentBookSeg();
       if (!seg || !this.chapter || seg.idx + 1 >= this.chapter.segments.length) return;
       if (this.cb.onMergeBookSegment) {
-        this.cb.onMergeBookSegment(seg.idx);
-        this.selectBookSegment(seg.idx, false);
+        if (this.cb.onMergeBookSegment(seg.idx)) this.selectBookSegment(seg.idx);
       }
     }
 
@@ -422,6 +516,11 @@ window.ABPlayer = window.ABPlayer || {};
       this.track.cues = this.track.cues || [];
       const now = this.cb.getCurrentAudioTime ? this.cb.getCurrentAudioTime() : 0;
       const startSec = Math.max(0, Math.round(now * 1000) / 1000);
+      const existing = this.track.cues.findIndex((c) => Math.abs(c.start - startSec) < 0.001);
+      if (existing >= 0) {
+        this.selectCue(existing);
+        return this.feedback('此时已有字幕，已选中。可直接绑定，或调整播放位置再补录。');
+      }
       // 根据句子字数估算一个合理的默认结束时间（约每秒 4.5 个字，最少 1.5s，最多 12s）
       const estDur = Math.min(12.0, Math.max(1.5, Math.round((seg.text.length / 4.5) * 10) / 10));
       const endSec = Math.round((startSec + estDur) * 1000) / 1000;
@@ -429,23 +528,30 @@ window.ABPlayer = window.ABPlayer || {};
       const newCue = {
         start: startSec,
         end: endSec,
-        text: seg.text,
+        text: this._selection?.text || seg.text,
         subText: '',
       };
 
       // 按时间顺序插入
       let insertIdx = this.track.cues.findIndex((c) => c.start > startSec);
       if (insertIdx === -1) insertIdx = this.track.cues.length;
+      const next = this.track.cues[insertIdx];
+      if (next && next.start > startSec) newCue.end = Math.min(newCue.end, next.start);
       this.track.cues.splice(insertIdx, 0, newCue);
+      ns.Aligner.refreshPins(this.chapter, this.track);
 
-      this._markDirty();
       this.renderCueList();
       this.selectCue(insertIdx, false);
 
-      if (this.cb.onPinBookSegmentToCue) {
-        this.cb.onPinBookSegmentToCue(seg.idx, insertIdx, newCue);
+      if (this.bind(false)) {
+        this._markDirty();
+      } else {
+        this.track.cues.splice(insertIdx, 1);
+        ns.Aligner.refreshPins(this.chapter, this.track);
+        this.renderCueList();
+        this.selectCue(Math.min(insertIdx, this.track.cues.length - 1));
+        this.feedback('补录与已有绑定冲突，未插入字幕。请先检查时间和原文位置。');
       }
-      this._refreshBookSegUI();
     }
 
     onAudioTimeUpdate(effectiveTime, activeBookSegIdx = -1) {
@@ -458,12 +564,8 @@ window.ABPlayer = window.ABPlayer || {};
 
       if (!this.isOpen) return;
 
-      const activeTag = document.activeElement?.tagName;
-      const isTypingInEditor =
-        this.elDock.contains(document.activeElement) &&
-        (activeTag === 'TEXTAREA' || activeTag === 'INPUT');
-
-      if (!isTypingInEditor && activeBookSegIdx >= 0 && activeBookSegIdx !== this.selectedBookSegIdx) {
+      const follow = this.elFollow.checked;
+      if (follow && activeBookSegIdx >= 0 && activeBookSegIdx !== this.selectedBookSegIdx) {
         this.selectedBookSegIdx = activeBookSegIdx;
         this._refreshBookSegUI();
         if (this.cb.onEditingSegmentChange) {
@@ -486,7 +588,7 @@ window.ABPlayer = window.ABPlayer || {};
         );
         if (curEl) {
           curEl.classList.add('playing');
-          if (!isTypingInEditor && idx >= 0) {
+          if (follow && idx >= 0) {
             this.selectCue(idx, false);
           }
         }
@@ -501,7 +603,12 @@ window.ABPlayer = window.ABPlayer || {};
         this.setOpen(true);
       }
       if (!this.isOpen || !seg) return;
-      this.selectBookSegment(seg.idx, false);
+      this.holdSelection();
+      this.selectBookSegment(seg.idx, openIfClosed);
+      const time = seg.start ?? seg.seekStart;
+      if (Number.isFinite(time) && (openIfClosed || this.chapter.type !== 'epub-html')) {
+        this.focusCueNearTime(time);
+      }
     }
 
     focusCueNearTime(timeSec, openIfClosed = false) {
@@ -511,6 +618,8 @@ window.ABPlayer = window.ABPlayer || {};
       }
       if (!this.isOpen || !this.track.cues.length) return;
 
+      const active = this._findCueIdxAtTime(timeSec);
+      if (active >= 0) return this.selectCue(active);
       let bestIdx = 0;
       let bestDist = Infinity;
       for (let i = 0; i < this.track.cues.length; i++) {
@@ -524,13 +633,7 @@ window.ABPlayer = window.ABPlayer || {};
     }
 
     _findCueIdxAtTime(effTime) {
-      const list = this.track?.cues || [];
-      for (let i = 0; i < list.length; i++) {
-        if (effTime >= list[i].start - 0.03 && effTime <= list[i].end + 0.1) {
-          return i;
-        }
-      }
-      return -1;
+      return ns.Player.findTimedIndex(this.track?.cues || [], effTime);
     }
 
     _getCurrentCue() {
@@ -539,6 +642,8 @@ window.ABPlayer = window.ABPlayer || {};
     }
 
     _clearForm() {
+      this.selectedCueIdx = -1;
+      this._refreshActions();
       this.elCueCount.textContent = this.track ? '0 / 0（可点击「+ 后插新句」创建字幕）' : '未加载音轨';
       this.elText.value = '';
       this.elSubText.value = '';
@@ -579,8 +684,11 @@ window.ABPlayer = window.ABPlayer || {};
 
         row.appendChild(tm);
         row.appendChild(tx);
+        row.title = cue.text;
         row.addEventListener('click', () => {
-          this.selectCue(idx, true);
+          this.holdSelection();
+          this._auditionEndSec = null;
+          this.selectCue(idx, this.chapter?.type !== 'epub-html');
         });
         frag.appendChild(row);
       });
@@ -597,6 +705,7 @@ window.ABPlayer = window.ABPlayer || {};
       if (prevSelected) prevSelected.classList.remove('selected');
 
       this.selectedCueIdx = idx;
+      this._refreshActions();
       const curRow = this.elCueList.querySelector(`.editor-cue-item[data-cue-idx="${idx}"]`);
       if (curRow) {
         curRow.classList.add('selected');
@@ -627,6 +736,8 @@ window.ABPlayer = window.ABPlayer || {};
     _markDirty() {
       if (!this.track) return;
       const key = this.track.sharedMedia ? this.track.relPath : this.track.id;
+      this.history.length = 0;
+      this.updateUndo();
       this.dirtyTracks.add(key);
       this._updateDirtyLabel();
     }
@@ -669,7 +780,10 @@ window.ABPlayer = window.ABPlayer || {};
       const rowTx = this.elCueList.querySelector(
         `.editor-cue-item[data-cue-idx="${this.selectedCueIdx}"] .editor-cue-text`
       );
-      if (rowTx) rowTx.textContent = cue.text || '（空）';
+      if (rowTx) {
+        rowTx.textContent = cue.text || '（空）';
+        rowTx.parentNode.title = rowTx.textContent;
+      }
 
       this._markDirty();
       if (this.cb.onCueInlineUpdated) {
@@ -687,15 +801,7 @@ window.ABPlayer = window.ABPlayer || {};
       if (newEnd !== null) cue.end = Math.round(newEnd * 1000) / 1000;
       if (cue.end <= cue.start) cue.end = Math.round((cue.start + 0.3) * 1000) / 1000;
 
-      this.elStart.value = secToEditableStr(cue.start);
-      this.elEnd.value = secToEditableStr(cue.end);
-      this._refreshRowTimeLabel(this.selectedCueIdx, cue.start);
-      this._markDirty();
-
-      if (this.cb.onCueInlineUpdated) {
-        this.cb.onCueInlineUpdated(this.track, this.selectedCueIdx, cue, true);
-      }
-      this._refreshBookSegUI();
+      this._commitTimeChange(cue);
     }
 
     _nudgeTime(which, delta) {
@@ -712,15 +818,7 @@ window.ABPlayer = window.ABPlayer || {};
           Math.round((cue.end + delta) * 1000) / 1000
         );
       }
-      this.elStart.value = secToEditableStr(cue.start);
-      this.elEnd.value = secToEditableStr(cue.end);
-      this._refreshRowTimeLabel(this.selectedCueIdx, cue.start);
-      this._markDirty();
-
-      if (this.cb.onCueInlineUpdated) {
-        this.cb.onCueInlineUpdated(this.track, this.selectedCueIdx, cue, true);
-      }
-      this._refreshBookSegUI();
+      this._commitTimeChange(cue);
     }
 
     _setCueBoundary(which, sec) {
@@ -733,13 +831,23 @@ window.ABPlayer = window.ABPlayer || {};
       } else {
         cue.end = Math.max(Math.round((cue.start + 0.15) * 1000) / 1000, rounded);
       }
-      this.elStart.value = secToEditableStr(cue.start);
-      this.elEnd.value = secToEditableStr(cue.end);
-      this._refreshRowTimeLabel(this.selectedCueIdx, cue.start);
-      this._markDirty();
+      this._commitTimeChange(cue);
+    }
 
-      if (this.cb.onCueInlineUpdated) {
-        this.cb.onCueInlineUpdated(this.track, this.selectedCueIdx, cue, true);
+    _commitTimeChange(cue) {
+      const list = this.track.cues;
+      const idx = this.selectedCueIdx;
+      this._markDirty();
+      if (list[idx - 1]?.start > cue.start || list[idx + 1]?.start < cue.start) {
+        list.sort((a, b) => a.start - b.start);
+        this.renderCueList();
+        this.selectCue(list.indexOf(cue));
+        this.cb.onCuesStructuralChange(this.track, this.selectedCueIdx);
+      } else {
+        this.elStart.value = secToEditableStr(cue.start);
+        this.elEnd.value = secToEditableStr(cue.end);
+        this._refreshRowTimeLabel(idx, cue.start);
+        this.cb.onCueInlineUpdated(this.track, idx, cue, true);
       }
       this._refreshBookSegUI();
     }
@@ -910,11 +1018,13 @@ window.ABPlayer = window.ABPlayer || {};
       }
 
       this._markDirty();
+      const selected = this.track.cues[fromIdx];
+      this.track.cues.sort((a, b) => a.start - b.start);
       this.renderCueList();
-      this.selectCue(fromIdx, false);
+      this.selectCue(this.track.cues.indexOf(selected));
 
       if (this.cb.onCuesStructuralChange) {
-        this.cb.onCuesStructuralChange(this.track, fromIdx);
+        this.cb.onCuesStructuralChange(this.track, this.selectedCueIdx);
       }
       this._refreshBookSegUI();
     }
@@ -940,7 +1050,9 @@ window.ABPlayer = window.ABPlayer || {};
           }
         }
 
+        const selected = this._getCurrentCue();
         this.track.cues.sort((a, b) => a.start - b.start);
+        this.selectedCueIdx = this.track.cues.indexOf(selected);
 
         const res = await ns.SubtitleWriter.saveTrackSubtitles(this.track, {
           format: this.elSaveFormat.value,

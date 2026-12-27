@@ -73,9 +73,10 @@ window.ABPlayer = window.ABPlayer || {};
       this.viewMode = mode;
       if (this.chapter) {
         const keepSeg = this.activeSegIdx;
+        const part = this._activePart, loop = this.loopSegIdx;
         this.renderChapter(this.chapter, this.bookmarkedSegSet, { totalChapters: this._totalChapters });
         if (keepSeg >= 0) {
-          this.updateActiveSegment(keepSeg, this.loopSegIdx, false);
+          this.updateActiveSegment(keepSeg, loop, false, true, part);
         }
       }
     }
@@ -96,6 +97,7 @@ window.ABPlayer = window.ABPlayer || {};
     }
 
     renderWelcome() {
+      this._clearParts();
       this.chapter = null;
       this.activeSegIdx = -1;
       this.elPage.innerHTML = `
@@ -130,6 +132,7 @@ window.ABPlayer = window.ABPlayer || {};
     }
 
     renderChapter(chapter, bookmarkedSegSet, meta = {}) {
+      this._clearParts();
       this.chapter = chapter;
       this._totalChapters = meta.totalChapters || 1;
       this.bookmarkedSegSet = bookmarkedSegSet || new Set();
@@ -342,7 +345,18 @@ window.ABPlayer = window.ABPlayer || {};
         const seg = this.chapter.segments[idx];
         if (!seg) return;
 
-        if (seg.start !== null) {
+        const anchor = seg.start != null ? seg : this.chapter.segments[seg.companionOf];
+        if (anchor?.parts?.length && !seg.manualJoin) {
+          // 长句的后半段可以独立跳转，Alt 点击时校对台也定位到该字幕。
+          const hit = anchor.parts.find(part => part.pieces.some(p => {
+            const piece = p.idx === seg.idx ? p : p.translation;
+            if (!piece || piece.idx !== seg.idx) return false;
+            const range = ns.EpubRange.rangeForPiece(segEl, piece);
+            return range && Array.from(range.getClientRects()).some(rc =>
+              e.clientX >= rc.left && e.clientX <= rc.right && e.clientY >= rc.top && e.clientY <= rc.bottom);
+          })) || anchor.parts[0];
+          this.cb.onClickSegment?.(hit, e.altKey, { ...seg, start: hit.start });
+        } else if (seg.start !== null) {
           if (this.cb.onClickSegment) this.cb.onClickSegment(seg, e.altKey, seg);
         } else if (seg.seekStart !== null && seg.seekStart !== undefined) {
           // 点击了双语电子书的译文句：自动定位到配对的朗读原文句跳转，同时把实际被点击的 seg 传给校对台
@@ -368,13 +382,13 @@ window.ABPlayer = window.ABPlayer || {};
         const seg = this.chapter.segments[idx];
         const jumpTime = seg ? (seg.start !== null ? seg.start : (seg.seekStart ?? null)) : null;
 
-        el.classList.toggle('manual-locked', Boolean(seg && seg.manualLock));
+        el.classList.toggle('manual-locked', Boolean(seg?.manualLock || seg?.manualJoin));
         el.classList.toggle('manual-skipped', Boolean(seg && seg.manualSkip));
         el.classList.toggle('editing-target', idx === this.editingSegIdx);
 
         if (jumpTime !== null) {
           el.classList.add('has-time');
-          const lockTag = seg.manualLock ? ' 📌人工锁定' : seg.start === null ? ' (译文联动)' : '';
+          const lockTag = seg.manualLock || seg.manualJoin ? ' 📌人工锁定' : seg.start === null ? ' (译文联动)' : '';
           el.title = ns.Player.formatClock(jumpTime) + lockTag;
         } else {
           el.classList.remove('has-time');
@@ -392,21 +406,16 @@ window.ABPlayer = window.ABPlayer || {};
     }
 
     setEditingTargetSegment(segIdx, scrollIntoView = false) {
-      if (this.editingSegIdx >= 0) {
-        this.elPage
-          .querySelector(`.ab-seg[data-seg-idx="${this.editingSegIdx}"]`)
-          ?.classList.remove('editing-target');
-      }
+      this.elPage.querySelectorAll('.editing-target').forEach((el) => el.classList.remove('editing-target'));
       this.editingSegIdx = Number.isInteger(segIdx) ? segIdx : -1;
-      if (this.editingSegIdx >= 0) {
-        const el = this.elPage.querySelector(`.ab-seg[data-seg-idx="${this.editingSegIdx}"]`);
-        if (el) {
-          el.classList.add('editing-target');
-          if (scrollIntoView) {
-            this.scrollToSegment(this.editingSegIdx, false);
-          }
-        }
-      }
+      if (this.editingSegIdx < 0 || !this.chapter) return;
+      const segs = this.chapter.segments;
+      let idx = this.editingSegIdx;
+      while (idx > 0 && segs[idx]?.manualJoin) idx--;
+      do {
+        this.elPage.querySelector(`.ab-seg[data-seg-idx="${idx}"]`)?.classList.add('editing-target');
+      } while (segs[++idx]?.manualJoin);
+      if (scrollIntoView) this.scrollToSegment(this.editingSegIdx, false);
     }
 
     /**
@@ -444,25 +453,13 @@ window.ABPlayer = window.ABPlayer || {};
       const span = this.elPage.querySelector(`.ab-seg[data-seg-idx="${segIdx}"]`);
       if (!span || !span.parentNode) return false;
 
-      const spanA = document.createElement('span');
-      spanA.className = 'ab-seg';
-      spanA.textContent = leftText;
-
-      const spanB = document.createElement('span');
-      spanB.className = 'ab-seg';
-      spanB.textContent = rightText;
-
-      span.parentNode.insertBefore(spanA, span);
-      if (/^[a-zA-Z0-9"']/.test(rightText) && !/\s$/.test(leftText)) {
-        spanA.textContent = leftText + ' ';
-      }
-      span.parentNode.insertBefore(spanB, span);
-      span.remove();
+      if (!ns.EpubRange.splitAtCaret(span, leftText, rightText)) return false;
 
       const oldSeg = this.chapter.segments[segIdx];
       const segA = {
         idx: segIdx,
         id: oldSeg.id + 'a',
+        blockIdx: oldSeg.blockIdx,
         text: leftText.trim(),
         start: firstTiming ? firstTiming.start : null,
         end: firstTiming ? firstTiming.end : null,
@@ -474,6 +471,7 @@ window.ABPlayer = window.ABPlayer || {};
       const segB = {
         idx: segIdx + 1,
         id: oldSeg.id + 'b',
+        blockIdx: oldSeg.blockIdx,
         text: rightText.trim(),
         start: secondTiming ? secondTiming.start : null,
         end: secondTiming ? secondTiming.end : null,
@@ -497,14 +495,14 @@ window.ABPlayer = window.ABPlayer || {};
 
       const spanA = this.elPage.querySelector(`.ab-seg[data-seg-idx="${segIdx}"]`);
       const spanB = this.elPage.querySelector(`.ab-seg[data-seg-idx="${segIdx + 1}"]`);
-      if (!spanA || !spanB) return false;
+      if (!spanA || !spanB || spanA.parentNode !== spanB.parentNode || spanA.nextElementSibling !== spanB) return false;
 
       const segA = this.chapter.segments[segIdx];
       const segB = this.chapter.segments[segIdx + 1];
       const joiner = /^[a-zA-Z0-9]/.test(segB.text) && !/\s$/.test(segA.text) ? ' ' : '';
-      const mergedText = `${segA.text}${joiner}${segB.text}`.trim();
-
-      spanA.textContent = mergedText;
+      const mergedText = (segA.text + joiner + segB.text).trim();
+      if (joiner && !/\s$/.test(spanA.textContent) && !/^\s/.test(spanB.textContent)) spanA.append(' ');
+      spanA.append(...spanB.childNodes);
       spanB.remove();
 
       const validStarts = [segA.start, segB.start].filter((v) => v !== null && v !== undefined);
@@ -513,13 +511,23 @@ window.ABPlayer = window.ABPlayer || {};
       segA.start = validStarts.length ? Math.min(...validStarts) : null;
       segA.end = validEnds.length ? Math.max(...validEnds) : null;
       segA.seekStart = segA.start;
-      segA.manualLock = Boolean(segA.manualLock || segB.manualLock) && segA.start !== null;
+      segA.manualLock = segA.start !== null;
+      segA.pinnedCueIdx = null;
+      segA._pinnedCue = null;
       segA.manualSkip = false;
       segA._textRevised = true;
 
       this.chapter.segments.splice(segIdx + 1, 1);
       this._reindexEpubSegmentsAndDom();
       return true;
+    }
+
+    isolateSelection(selection) {
+      const body = this.elPage.querySelector('.epub-body');
+      if (!this.chapter || !body) return null;
+      const result = ns.EpubRange.isolate(body, this.chapter, selection);
+      if (result?.changed) this._reindexEpubSegmentsAndDom();
+      return result;
     }
 
     _reindexEpubSegmentsAndDom() {
@@ -545,6 +553,7 @@ window.ABPlayer = window.ABPlayer || {};
         'active',
         'looping',
         'companion-active',
+        'partial-active',
         'editing-target',
         'flash-locate',
         'has-time',
@@ -558,10 +567,57 @@ window.ABPlayer = window.ABPlayer || {};
       this.chapter.html = clone.innerHTML;
     }
 
-    updateActiveSegment(activeIdx, loopIdx, allowAutoScroll = true, forceRefresh = false) {
+    _clearParts() {
+      this._activePart = null;
+      this._scrollRange = null;
+      globalThis.CSS?.highlights?.delete('ab-spoken');
+      globalThis.CSS?.highlights?.delete('ab-translation');
+      for (const el of this._companionEls || []) {
+        el.classList.remove('companion-active', 'active', 'partial-active');
+      }
+      this._companionEls = [];
+    }
+
+    _showParts(activeIdx, part) {
+      const segments = this.chapter.segments;
+      const spoken = [], translations = [];
+      const seen = new Set();
+      const mark = (idx, translated, piece) => {
+        if (seen.has(idx)) return;
+        seen.add(idx);
+        const el = this.elPage.querySelector(`.ab-seg[data-seg-idx="${idx}"]`);
+        if (!el) return;
+        el.classList.add(translated ? 'companion-active' : 'active');
+        this._companionEls.push(el);
+        // 不支持 CSS Highlight 的浏览器退回整句高亮，不改动原文节点。
+        if (globalThis.CSS?.highlights && globalThis.Highlight && piece && (piece.lo || piece.hi < piece.total)) {
+          const range = ns.EpubRange.rangeForPiece(el, piece);
+          if (range) {
+            el.classList.add('partial-active');
+            if (!translated && idx === activeIdx) this._scrollRange = range;
+            (translated ? translations : spoken).push(range);
+          }
+        }
+      };
+      for (const piece of part?.pieces || [{ idx: activeIdx }]) {
+        const seg = segments[piece.idx];
+        if (!seg) continue;
+        mark(seg.idx, false, piece);
+        for (const idx of seg.links || []) {
+          mark(idx, true, piece.translation?.idx === idx ? piece.translation : null);
+        }
+        for (let k = seg.idx + 1; segments[k]?.manualJoin && segments[k].companionOf === seg.idx; k++) {
+          mark(k, false);
+        }
+      }
+      if (spoken.length) CSS.highlights.set('ab-spoken', new Highlight(...spoken));
+      if (translations.length) CSS.highlights.set('ab-translation', new Highlight(...translations));
+    }
+
+    updateActiveSegment(activeIdx, loopIdx, allowAutoScroll = true, forceRefresh = false, part = null) {
       const prevActive = this.activeSegIdx;
       const prevLoop = this.loopSegIdx;
-      if (!forceRefresh && prevActive === activeIdx && prevLoop === loopIdx) return;
+      if (!forceRefresh && prevActive === activeIdx && prevLoop === loopIdx && this._activePart === part) return;
 
       // 移除旧高亮与双语伴随高亮
       if (prevActive >= 0) {
@@ -577,12 +633,8 @@ window.ABPlayer = window.ABPlayer || {};
           el.classList.remove('active', 'looping');
         }
       }
-      if (this._companionEls && this._companionEls.length) {
-        for (const el of this._companionEls) {
-          el.classList.remove('companion-active');
-        }
-      }
-      this._companionEls = [];
+      this._clearParts();
+      this._activePart = part;
 
       this.activeSegIdx = activeIdx;
       this.loopSegIdx = loopIdx;
@@ -600,22 +652,7 @@ window.ABPlayer = window.ABPlayer || {};
           rowEl.classList.toggle('looping', isLoop);
         }
 
-        // 若紧邻后续句子是关联到本句的双语译文句，同步点亮柔和伴随高亮
-        if (this.chapter && this.chapter.segments) {
-          for (
-            let k = activeIdx + 1;
-            k < Math.min(this.chapter.segments.length, activeIdx + 6);
-            k++
-          ) {
-            if (this.chapter.segments[k].companionOf === activeIdx) {
-              const compEl = this.elPage.querySelector(`.ab-seg[data-seg-idx="${k}"]`);
-              if (compEl) {
-                compEl.classList.add('companion-active');
-                this._companionEls.push(compEl);
-              }
-            }
-          }
-        }
+        if (segEl && this.chapter?.segments) this._showParts(activeIdx, part);
 
         if (allowAutoScroll && Date.now() >= this._manualScrollUntil) {
           this.scrollToSegment(activeIdx, false);
@@ -632,7 +669,8 @@ window.ABPlayer = window.ABPlayer || {};
       if (!target) return;
 
       const containerRect = this.elScroll.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
+      const focus = segIdx === this.activeSegIdx && this._scrollRange ? this._scrollRange : target;
+      const targetRect = focus.getBoundingClientRect();
       const relTop = targetRect.top - containerRect.top;
 
       // 当目标离开舒适阅读视区（上方 18% ~ 下方 72%）或强制跳转时才滚动，避免频繁微抖
@@ -642,7 +680,7 @@ window.ABPlayer = window.ABPlayer || {};
         this._programmaticScroll = true;
         this.elScroll.scrollTo({
           top: Math.max(0, desiredTop),
-          behavior: 'smooth',
+          behavior: this.editingSegIdx >= 0 ? 'instant' : 'smooth',
         });
         setTimeout(() => {
           this._programmaticScroll = false;

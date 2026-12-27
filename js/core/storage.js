@@ -38,8 +38,9 @@ window.ABPlayer = window.ABPlayer || {};
   function safeSet(key, val) {
     try {
       localStorage.setItem(key, JSON.stringify(val));
+      return true;
     } catch (_) {
-      // ignore quota errors
+      return false;
     }
   }
 
@@ -150,20 +151,24 @@ window.ABPlayer = window.ABPlayer || {};
         segments: (chapter.segments || []).map((s) => ({
           idx: s.idx,
           id: s.id,
+          blockIdx: s.blockIdx,
+          reading: s._textRevised ? undefined : s.reading,
           text: s.text,
           subText: s.subText || '',
           textRevised: Boolean(s._textRevised),
           manualLock: Boolean(s.manualLock),
+          manualJoin: Boolean(s.manualJoin),
+          pinTrackKey: s.pinTrackKey || null,
+          smilAudioPath: s.smilAudioPath || null,
           manualSkip: Boolean(s.manualSkip),
           pinnedCueIdx: Number.isInteger(s.pinnedCueIdx) ? s.pinnedCueIdx : null,
-          start: s.manualLock ? s.start : null,
-          end: s.manualLock ? s.end : null,
+          start: s.manualLock || s.smilAudioPath ? s.start : null,
+          end: s.manualLock || s.smilAudioPath ? s.end : null,
         })),
       };
     }
 
-    safeSet(REVISIONS_PREFIX + bookId, all);
-    return all;
+    return safeSet(REVISIONS_PREFIX + bookId, all) ? all : null;
   }
 
   function clearChapterRevision(bookId, chapterIndex) {

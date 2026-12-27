@@ -25,6 +25,16 @@
 
 ---
 
+## 调整 EPUB 高亮位置
+
+导入日文有声书和配套字幕后，一句分成多条字幕时，高亮会随朗读在句内移动。点长句的后半段会跳到对应的字幕，单句循环也按当前字幕播放。日文段和中文段交替的书会自动配对译句。译文没有可靠的分句标点时保留整句联动。浏览器不支持 CSS 自定义高亮时按整句显示。
+
+按 `E` 打开校对台，点 **重新对齐** 会保留手动绑定并更新本章其余位置。
+
+仍需校正时，选左侧字幕，在书页点一句或直接拖选要高亮的文字，再点 **绑定**。允许从句中开始、跨段结束。用 **试听字幕** 检查结果，连续校对可点 **绑定并继续**。手选会暂停跟随，重新勾选 **跟随播放** 即可回到朗读位置。
+
+**恢复自动** 仅解除当前绑定或跳过标记。**撤销** 可以回退书页操作。书页修订自动保存在本浏览器，原 EPUB 文件保持不变。`Ctrl+S` 只保存字幕文件。详见[使用与迁移指南](./使用与迁移指南.md)。
+
 ## 快捷键一览
 
 | 快捷键 | 功能 |
@@ -63,6 +73,7 @@ D:\Others\audiobook-player\
     │   ├── zip.js              # 基于原生 DecompressionStream 的轻量 ZIP 解压器
     │   ├── epub-parser.js      # EPUB 2/3 解析（OPF/TOC/XHTML净化/插图Blob/Ruby保留/SMIL支持）
     │   ├── subtitle-parser.js  # SRT / VTT / LRC / TXT 解析与自然书本段落聚合规则
+    │   ├── parallel-align.js   # 日文字幕的句内切分与双语段落配对
     │   └── aligner.js          # EPUB 原文与外部 SRT/LRC 平假名归一化模糊对齐算法
     └── ui\
         ├── sidebar.js          # 目录树、全文搜索结果卡片、书签面板渲染
@@ -73,4 +84,4 @@ D:\Others\audiobook-player\
 ### 常见二次修改位置
 - **调整主题颜色或默认阅读字号**：编辑 `css/variables.css`。
 - **调整字幕合并成自然段落的长短规则**：编辑 `js/parsers/subtitle-parser.js` 中的 `groupSegmentsIntoParagraphs()`。
-- **调整 EPUB 原文与外部字幕对齐的匹配阈值**：编辑 `js/parsers/aligner.js` 中的 `alignChapterWithCues()`（默认相似度阈值 `0.34`）。
+- **调整 EPUB 原文与外部字幕对齐**：`js/parsers/aligner.js` 中的 `alignUnlocked()` 和 `fillLocalInterval()` 分别负责寻找匹配位置和补全相邻台词。书页划选与切分在 `js/ui/epub-range.js`。

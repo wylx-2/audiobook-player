@@ -191,8 +191,11 @@
       <section class="editor-dock" id="subtitleEditorDock">
         <div class="editor-toolbar">
           <div class="editor-toolbar-left">
-            <span class="editor-title-badge">✎ 字幕实时校对</span>
+            <span class="editor-title-badge">字幕校对</span>
             <span class="badge" id="edCuePosLabel">#0 / 0</span>
+            <label class="editor-follow" title="手选字幕或原文后暂停跟随，勾选可回到当前播放位置">
+              <input type="checkbox" id="edFollow" checked />跟随播放
+            </label>
             <span class="editor-dirty-status" id="edDirtyStatus"></span>
           </div>
           <div class="editor-toolbar-right">
@@ -204,8 +207,8 @@
               <input type="checkbox" id="edChkSyncBoth" />
               同步双格式
             </label>
-            <button class="btn" id="edBtnRealign" style="padding: 4px 9px" title="用修改后的字幕重新对齐当前 EPUB 章节">⚡ 重新对齐</button>
-            <button class="btn btn-primary" id="edBtnSaveFile" style="padding: 4px 11px" title="直接写回本地字幕文件 (Ctrl+S)">💾 保存文件 (Ctrl+S)</button>
+            <button class="btn" id="edBtnRealign" style="padding: 4px 9px" title="保留手动绑定，重新匹配其余原文">重新对齐</button>
+            <button class="btn btn-primary" id="edBtnSaveFile" style="padding: 4px 11px" title="直接写回本地字幕文件 (Ctrl+S)">保存字幕</button>
             <button class="btn-icon" id="edBtnClose" title="收起校对面板">✕</button>
           </div>
         </div>
@@ -216,54 +219,27 @@
           <div class="editor-form">
             <!-- EPUB 模式专属：书页高亮文本内容修订、拆合高亮块与人工强制绑定对齐栏 -->
             <div class="epub-seg-box" id="edEpubSegBox" style="display: none">
-              <div class="editor-row" style="justify-content: space-between">
-                <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap">
-                  <span style="font-size: 12px; font-weight: 600; color: var(--accent)">📖 书页高亮句</span>
-                  <button class="mini-btn" id="edBtnPrevBookSeg" title="选中书页上一句">◀</button>
-                  <span class="badge" id="edBookSegStatus">未选中书页句（点击上方书页任意句子即可选中）</span>
-                  <button class="mini-btn" id="edBtnNextBookSeg" title="选中书页下一句">▶</button>
-                </div>
-                <div style="display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap">
-                  <button
-                    class="mini-btn mini-btn-accent"
-                    id="edBtnBindCueToSeg"
-                    title="将左侧当前选中的字幕条时间轴直接绑定锁定到这句书页原文上（并作为硬锚点校准周围句子）"
-                  >
-                    📌 绑定左侧字幕到此句
-                  </button>
-                  <button
-                    class="mini-btn"
-                    id="edBtnCreateCueFromSeg"
-                    title="当 Whisper 漏识别此句时：以当前播放秒数和本句书页原文直接新建一条字幕并锁定高亮"
-                  >
-                    ➕ 按当前秒补录字幕并绑定
-                  </button>
-                  <button
-                    class="mini-btn"
-                    id="edBtnSkipBookSeg"
-                    title="将此句标记为未朗读跳过（解除错误的高亮匹配，如版权行或译文注脚）"
-                  >
-                    🚫 设为跳过(不高亮)
-                  </button>
-                  <button
-                    class="mini-btn"
-                    id="edBtnResetLocks"
-                    title="清除本章所有人工锁定与跳过标记，恢复纯自动对齐"
-                  >
-                    ↺ 重置锁定
-                  </button>
-                </div>
+              <div class="editor-row align-actions">
+                <button class="mini-btn" id="edBtnAudition" title="从所选字幕开头播放到结尾，自动暂停">▶ 试听字幕</button>
+                <button class="mini-btn bind-primary" id="edBtnBindCueToSeg" title="绑定选中字幕和书页文字，保留原文及字幕内容">绑定高亮</button>
+                <button class="mini-btn" id="edBtnBindNext" title="绑定后同时选中下一条字幕和下一句原文">绑定并继续</button>
+                <button class="mini-btn" id="edBtnUnlock" title="只取消这处手动绑定或跳过标记">恢复自动</button>
+                <button class="mini-btn" id="edBtnUndo" title="撤销最近一次书页修改或绑定，不改字幕文件" disabled>↶ 撤销</button>
+              </div>
+              <div class="alignment-hint" id="edAlignHint" role="status"></div>
+              <div class="editor-row">
+                <button class="mini-btn" id="edBtnPrevBookSeg" title="上移到上一句原文，保留所选字幕">◀</button>
+                <span id="edBookSegStatus"></span>
+                <button class="mini-btn" id="edBtnNextBookSeg" title="下移到下一句原文，保留所选字幕">▶</button>
+                <input type="text" class="epub-seg-input" id="edBookSegText" aria-label="书页原文" placeholder="修订书页原文" />
               </div>
               <div class="editor-row">
-                <input
-                  type="text"
-                  class="epub-seg-input"
-                  id="edBookSegText"
-                  placeholder="可直接修订书页上高亮显示的文本内容（也可以将光标放在句中点击右侧拆开/合并高亮范围）..."
-                />
-                <button class="mini-btn" id="edBtnSplitBookSeg" title="在输入框光标位置将书页上这一整块高亮拆成两句独立高亮">✂ 拆开高亮块</button>
-                <button class="mini-btn" id="edBtnMergeBookSeg" title="将当前书页高亮句与紧邻的下一句合并为一个高亮块">🔗 合并下句高亮</button>
-                <button class="mini-btn" id="edBtnCopySegToCue" title="将当前书页高亮句原文一键复制到下方字幕条文本中">↓ 覆盖字幕文本</button>
+                <button class="mini-btn" id="edBtnSplitBookSeg" title="在书页原文输入框的光标处拆分，保留原有排版">拆开高亮</button>
+                <button class="mini-btn" id="edBtnMergeBookSeg" title="合并同一段内相邻两句的高亮">合并下句高亮</button>
+                <button class="mini-btn" id="edBtnSkipBookSeg">跳过本句</button>
+                <button class="mini-btn" id="edBtnCreateCueFromSeg" title="用当前播放时间和书页原文补录字幕并绑定">按当前秒补录</button>
+                <button class="mini-btn" id="edBtnCopySegToCue" title="将所选书页原文复制到字幕中">原文覆盖字幕</button>
+                <button class="mini-btn" id="edBtnResetLocks" title="取消本章所有绑定和跳过标记">重置本章绑定</button>
               </div>
             </div>
 
@@ -290,7 +266,7 @@
               </div>
             </div>
 
-            <div class="editor-row">
+            <div class="editor-row" id="edTimingRow">
               <div class="time-edit-group">
                 <span class="time-edit-label">开始</span>
                 <button class="mini-btn" data-nudge-target="start" data-nudge-delta="-0.5">-0.5</button>
@@ -311,7 +287,6 @@
                 <button class="mini-btn" id="edBtnGrabEnd" title="将当前音频播放进度秒数设为本句结束时间">⏱ 抓当前秒</button>
               </div>
 
-              <button class="mini-btn" id="edBtnAudition" style="font-weight: 600" title="从本句开始时间试听到结束时间自动暂停">▶ 试听本句</button>
             </div>
 
             <div class="editor-row">
@@ -422,8 +397,10 @@
   <script defer src="js/parsers/m4b-parser.js"></script>
   <script defer src="js/parsers/subtitle-parser.js"></script>
   <script defer src="js/parsers/subtitle-writer.js"></script>
+  <script defer src="js/parsers/parallel-align.js"></script>
   <script defer src="js/parsers/aligner.js"></script>
   <script defer src="js/ui/sidebar.js"></script>
+  <script defer src="js/ui/epub-range.js"></script>
   <script defer src="js/ui/reader-view.js"></script>
   <script defer src="js/ui/settings-panel.js"></script>
   <script defer src="js/ui/subtitle-editor.js"></script>
