@@ -179,6 +179,40 @@ async function run() {
     assert.equal(await page.locator('.epub-body ruby rt').textContent(), 'かさ');
     assert.deepEqual(errors, []);
     console.log('OK bilingual cue ranges, ruby, pause, realign');
+
+    await click('btnToggleEditor');
+    await page.evaluate(() => {
+      const last = document.querySelector('.epub-body [data-seg-idx="3"]').firstChild;
+      const at = last.data.indexOf('步行');
+      window.getSelection().setBaseAndExtent(last, last.length, last, at);
+    });
+    await click('btnVoiceSelection');
+    assert.equal(await text('voiceStart'), '00:00:02.000');
+    assert.equal(await text('voiceEnd'), '00:00:03.000');
+    assert.equal(await page.locator('#voiceText').textContent(), '步行去了车站。');
+    await page.locator('[data-input="voiceStart"][data-shift="-0.1"]').click();
+    assert.equal(await text('voiceStart'), '00:00:01.900');
+    await click('voiceSave');
+    await page.waitForSelector('#voiceList article');
+    await page.reload();
+    await click('tabVoice');
+    await page.locator('#voiceList article .btn').click();
+    await page.waitForFunction(() => document.querySelector('#voiceList audio')?.currentTime > 0.05);
+    assert.equal(await page.evaluate(() => window.ABPlayer.app.book), null);
+    const result = await page.evaluate(async () => {
+      const store = window.ABPlayer.VoiceStore;
+      const [clip] = await store.list();
+      const backup = await store.backup([clip]);
+      await store.remove(clip.id);
+      const first = await store.restore(backup);
+      const second = await store.restore(backup);
+      const [restored] = await store.list();
+      return [first, second, restored.text, restored.audio.type, restored.audio.size === clip.audio.size,
+        document.querySelector('#voiceList audio').duration];
+    });
+    assert.deepEqual(result, [1, 0, '步行去了车站。', 'audio/wav', true, 1.1]);
+    assert.deepEqual(errors, []);
+    console.log('OK reversed selection, voice export, reload without book, playback and deduplicated restore');
   } finally {
     await browser.close();
   }

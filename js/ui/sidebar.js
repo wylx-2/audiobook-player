@@ -20,6 +20,7 @@ window.ABPlayer = window.ABPlayer || {};
         toc: document.getElementById('panelToc'),
         search: document.getElementById('panelSearch'),
         bookmarks: document.getElementById('panelBookmarks'),
+        voice: document.getElementById('panelVoice'),
       };
 
       this.elTocList = document.getElementById('tocList');

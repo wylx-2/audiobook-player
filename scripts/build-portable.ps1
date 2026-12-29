@@ -61,14 +61,14 @@ if (Test-Path -LiteralPath $StageDir) {
 $PackageRoot = Join-Path $StageDir 'audiobook-player'
 New-Item -ItemType Directory -Force -Path $PackageRoot | Out-Null
 
-# Copy root files (.html, .bat, .command, .md) and folders (css, js, scripts)
+# Copy reader files and illustrated manuals into the portable package.
 Get-ChildItem -LiteralPath $RootDir -File | Where-Object {
     $_.Extension -in @('.html', '.bat', '.command', '.md')
 } | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $PackageRoot -Force
 }
 
-foreach ($dirName in @('css', 'js', 'scripts')) {
+foreach ($dirName in @('css', 'js', 'scripts', 'docs')) {
     $srcDir = Join-Path $RootDir $dirName
     if (Test-Path -LiteralPath $srcDir) {
         Copy-Item -LiteralPath $srcDir -Destination $PackageRoot -Recurse -Force

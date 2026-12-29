@@ -317,6 +317,51 @@ window.ABPlayer = window.ABPlayer || {};
   /**
    * 仅切片扫描文件顶层 Box 找到 moov，避免把几百 MB 的 mdat 音频读入内存
    */
+  async function readMoov(file) {
+    let pos = 0;
+    let moovOffset = -1;
+    let moovSize = 0;
+
+    while (pos + 8 <= file.size) {
+      const hdrBuf = await file.slice(pos, Math.min(file.size, pos + 16)).arrayBuffer();
+      const hdrView = new DataView(hdrBuf);
+      let size = hdrView.getUint32(0, false);
+      const type = readFourCC(hdrView, 4);
+      if (size === 1 && hdrBuf.byteLength >= 16) {
+        size = readUint64(hdrView, 8);
+      } else if (size === 0) {
+        size = file.size - pos;
+      }
+      if (size < 8) break;
+
+      if (type === 'moov') {
+        moovOffset = pos;
+        moovSize = size;
+        break;
+      }
+      pos += size;
+    }
+
+    // 安全上限：若 moov 超过 64MB 则放弃内存解析，直接当作普通音频播放
+    if (moovOffset === -1 || moovSize > 64 * 1024 * 1024) {
+      return null;
+    }
+
+    const moovBuf = await file.slice(moovOffset, moovOffset + moovSize).arrayBuffer();
+    const view = new DataView(moovBuf);
+    const bytes = new Uint8Array(moovBuf);
+    const headerSize = view.getUint32(0, false) === 1 ? 16 : 8;
+    const moovBox = {
+      type: 'moov',
+      offset: 0,
+      dataStart: headerSize,
+      end: moovBuf.byteLength,
+      size: moovBuf.byteLength,
+    };
+
+    return { bytes, view, moovBox };
+  }
+
   async function parseM4bFile(file) {
     const out = {
       title: '',
@@ -328,47 +373,9 @@ window.ABPlayer = window.ABPlayer || {};
     if (!file || file.size < 16) return out;
 
     try {
-      let pos = 0;
-      let moovOffset = -1;
-      let moovSize = 0;
-
-      while (pos + 8 <= file.size) {
-        const hdrBuf = await file.slice(pos, Math.min(file.size, pos + 16)).arrayBuffer();
-        const hdrView = new DataView(hdrBuf);
-        let size = hdrView.getUint32(0, false);
-        const type = readFourCC(hdrView, 4);
-        if (size === 1 && hdrBuf.byteLength >= 16) {
-          size = readUint64(hdrView, 8);
-        } else if (size === 0) {
-          size = file.size - pos;
-        }
-        if (size < 8) break;
-
-        if (type === 'moov') {
-          moovOffset = pos;
-          moovSize = size;
-          break;
-        }
-        pos += size;
-      }
-
-      // 安全上限：若 moov 超过 64MB 则放弃内存解析，直接当作普通音频播放
-      if (moovOffset === -1 || moovSize > 64 * 1024 * 1024) {
-        return out;
-      }
-
-      const moovBuf = await file.slice(moovOffset, moovOffset + moovSize).arrayBuffer();
-      const view = new DataView(moovBuf);
-      const bytes = new Uint8Array(moovBuf);
-      const headerSize = view.getUint32(0, false) === 1 ? 16 : 8;
-      const moovBox = {
-        type: 'moov',
-        offset: 0,
-        dataStart: headerSize,
-        end: moovBuf.byteLength,
-        size: moovBuf.byteLength,
-      };
-
+      const data = await readMoov(file);
+      if (!data) return out;
+      const { bytes, view, moovBox } = data;
       const meta = parseIlstMetadata(view, bytes, moovBox);
       out.title = meta.title;
       out.author = meta.author;
@@ -389,5 +396,6 @@ window.ABPlayer = window.ABPlayer || {};
 
   ns.M4bParser = {
     parseM4bFile,
+    readMoov, listBoxes, findBox, readFourCC, readUint64,
   };
 })(window.ABPlayer);

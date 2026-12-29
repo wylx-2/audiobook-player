@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="css/variables.css" />
   <link rel="stylesheet" href="css/layout.css" />
   <link rel="stylesheet" href="css/reader.css" />
+  <link rel="stylesheet" href="css/voice.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -47,6 +48,7 @@
         <button class="sidebar-tab active" data-tab="toc">目录</button>
         <button class="sidebar-tab" data-tab="search">全文搜索</button>
         <button class="sidebar-tab" data-tab="bookmarks">书签</button>
+        <button class="sidebar-tab" data-tab="voice" id="tabVoice" title="所有书籍的语音收藏">语音收藏</button>
       </div>
 
       <div class="sidebar-panel active" id="panelToc">
@@ -68,6 +70,21 @@
 
       <div class="sidebar-panel" id="panelBookmarks">
         <div id="bookmarkList"></div>
+      </div>
+      <div class="sidebar-panel" id="panelVoice">
+        <div class="voice-tools">
+          <button class="btn btn-primary" id="btnVoiceCurrent" title="优先收藏书页选区，没有选区时收藏正在播放的一句">＋ 收藏选区或当前句 <kbd>V</kbd></button>
+          <input type="search" id="voiceSearch" placeholder="搜索文字、书名或章节" aria-label="搜索语音收藏" />
+          <div class="voice-row">
+            <strong id="voiceCount">全部书籍</strong>
+            <button class="btn" id="voiceExport" disabled>导出全部</button>
+            <button class="btn" id="voiceImport">导入</button>
+            <input type="file" id="voiceFile" accept=".html" hidden />
+          </div>
+          <small>保存在此浏览器，移除原书后仍可播放。清理网站数据或换设备前，请导出可单独播放的 HTML 备份。</small>
+          <div id="voiceStatus" role="status"></div>
+        </div>
+        <div id="voiceList"></div>
       </div>
     </aside>
 
@@ -380,6 +397,39 @@
     </main>
   </div>
 
+  <button class="btn btn-primary" id="btnVoiceSelection" hidden>＋ 收藏语音</button>
+  <dialog id="voiceDialog" aria-labelledby="voiceTitle">
+    <div class="voice-row">
+      <h2 id="voiceTitle">收藏语音</h2>
+      <button class="btn-icon" id="voiceClose" aria-label="取消并关闭">✕</button>
+    </div>
+    <div class="voice-source" id="voiceSource"></div>
+    <blockquote id="voiceText"></blockquote>
+    <div class="voice-row">
+      <strong>截取范围</strong>
+      <span id="voiceDuration"></span>
+    </div>
+    <div class="voice-time-row">
+      <label for="voiceStart">开始</label>
+      <input id="voiceStart" type="text" autocomplete="off" spellcheck="false" />
+      <button class="btn" data-input="voiceStart" data-shift="-0.1" aria-label="开始提前 0.1 秒">−0.1</button>
+      <button class="btn" data-input="voiceStart" data-shift="0.1" aria-label="开始延后 0.1 秒">+0.1</button>
+    </div>
+    <div class="voice-time-row">
+      <label for="voiceEnd">结束</label>
+      <input id="voiceEnd" type="text" autocomplete="off" spellcheck="false" />
+      <button class="btn" data-input="voiceEnd" data-shift="-0.1" aria-label="结束提前 0.1 秒">−0.1</button>
+      <button class="btn" data-input="voiceEnd" data-shift="0.1" aria-label="结束延后 0.1 秒">+0.1</button>
+    </div>
+    <p id="voiceHint"></p>
+    <div id="voiceProgress" role="status"></div>
+    <div class="voice-row">
+      <button class="btn" id="voicePreview">▶ 试听</button>
+      <button class="btn" id="voiceWhole" hidden>整条字幕</button>
+      <button class="btn btn-primary" id="voiceSave">保存到语音收藏</button>
+    </div>
+  </dialog>
+
   <!-- 拖拽导入提示遮罩 -->
   <div class="drop-overlay" id="dropOverlay">
     <div class="drop-box">
@@ -395,6 +445,10 @@
   <script defer src="js/parsers/zip.js"></script>
   <script defer src="js/parsers/epub-parser.js"></script>
   <script defer src="js/parsers/m4b-parser.js"></script>
+  <script defer src="js/parsers/m4a-clip.js"></script>
+  <script defer src="js/core/clip-time.js"></script>
+  <script defer src="js/core/clip-audio.js"></script>
+  <script defer src="js/core/voice-store.js"></script>
   <script defer src="js/parsers/subtitle-parser.js"></script>
   <script defer src="js/parsers/subtitle-writer.js"></script>
   <script defer src="js/parsers/parallel-align.js"></script>
@@ -404,6 +458,7 @@
   <script defer src="js/ui/reader-view.js"></script>
   <script defer src="js/ui/settings-panel.js"></script>
   <script defer src="js/ui/subtitle-editor.js"></script>
+  <script defer src="js/ui/voice-library.js"></script>
   <script defer src="js/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,87 @@
+/* 跨书语音收藏 */
+#btnVoiceSelection[hidden], #voiceWhole[hidden], #voiceFile[hidden] { display: none; }
+#btnVoiceSelection {
+  position: fixed;
+  z-index: 80;
+  padding: 8px 13px;
+  border-radius: 20px;
+  box-shadow: var(--shadow-float);
+}
+#panelVoice { padding-top: 0; }
+#panelVoice .btn, #voiceDialog .btn { padding: 6px 9px; white-space: nowrap; }
+#panelVoice .btn:disabled, #voiceDialog button:disabled { opacity: .5; cursor: default; }
+.voice-tools {
+  padding: 13px 1px 11px;
+  display: grid;
+  gap: 9px;
+  font-size: 12px;
+}
+#btnVoiceCurrent { width: 100%; min-height: 34px; justify-content: center; }
+#btnVoiceCurrent kbd { margin-left: 4px; padding: 0 5px; border: 1px solid currentColor; border-radius: 3px; }
+.voice-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.voice-row strong, #voiceTitle { margin-right: auto; }
+#voiceCount { color: var(--text-secondary); font-weight: 500; }
+.voice-tools small, .voice-source, #voiceHint {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+#voiceStatus, #voiceProgress { font-size: 12px; color: var(--accent); line-height: 1.6; }
+#voiceStatus:empty, #voiceProgress:empty { display: none; }
+#voiceProgress { padding-bottom: 12px; }
+#voiceSearch, .voice-time-row input {
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  width: 100%;
+  min-width: 0;
+  background: var(--bg-page);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+}
+#voiceList .list-card { padding: 11px; margin-bottom: 10px; cursor: auto; }
+#voiceList .voice-source { font-size: 11px; }
+#voiceList p { font-size: 14px; line-height: 1.7; margin: 7px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#voiceList .voice-empty { padding: 24px 15px; text-align: center; color: var(--text-secondary); }
+#voiceList .btn-icon { padding: 4px; font-size: 12px; }
+#voiceList .voice-when { margin-right: auto; font-size: 11px; color: var(--text-secondary); }
+#voiceList audio { width: 100%; height: 38px; margin-top: 9px; display: block; }
+#voiceDialog {
+  width: min(454px, 94vw);
+  max-height: 92vh;
+  padding: 21px;
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 15px;
+  box-shadow: var(--shadow-float);
+}
+#voiceDialog::backdrop { background: rgba(22, 17, 11, .42); }
+#voiceTitle { font-size: 19px; margin-block: 0 6px; }
+#voiceText {
+  line-height: 1.85;
+  font-size: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 24vh;
+  overflow-y: auto;
+  margin: 14px 0 20px;
+  padding: 11px 14px;
+  background: var(--bg-page);
+  border-left: 3px solid var(--accent);
+}
+.voice-time-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
+.voice-time-row input { font: 14px/1.3 Consolas, monospace; }
+#voiceSave { margin-left: auto; }
+#voiceDuration { font-size: 13px; color: var(--accent); }
+@media(max-width: 440px) {
+  #voiceDialog { padding: 14px; }
+  #voiceDialog .btn { padding: 6px; }
+  .voice-time-row { grid-template-columns: 29px minmax(0, 1fr) auto auto; gap: 4px; }
+}

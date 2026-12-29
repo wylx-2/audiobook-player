@@ -65,7 +65,7 @@ window.ABPlayer = window.ABPlayer || {};
       parts.push({ idx: Number(span.dataset.segIdx), from, to, text, value: clean(text.slice(from, to)) });
     }
     if (!parts.length) return null;
-    return { first: parts[0], last: parts[parts.length - 1], text: parts.map((p) => p.value).join(' ') };
+    return { parts, first: parts[0], last: parts[parts.length - 1], text: parts.map((p) => p.value).join(' ') };
   }
 
   function splitAt(span, pos) {

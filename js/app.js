@@ -394,6 +394,7 @@ window.ABPlayer = window.ABPlayer || {};
         this.settingsUI.prefs.progressScope === 'full' ? 'full' : 'chapter';
       this.showRemainingTime = Boolean(this.settingsUI.prefs.showRemainingTime);
 
+      this.voiceLibrary = new ns.VoiceLibrary(this);
       this._bindTopAndPlayerControls();
       this._bindDragAndDrop();
       this._bindKeyboardShortcuts();
@@ -644,6 +645,7 @@ window.ABPlayer = window.ABPlayer || {};
 
     _bindKeyboardShortcuts() {
       window.addEventListener('keydown', (e) => {
+        if (this.voiceLibrary.dialog.open || e.target.closest?.('#panelVoice audio')) return;
         const tag = (e.target?.tagName || '').toUpperCase();
         const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
@@ -664,6 +666,11 @@ window.ABPlayer = window.ABPlayer || {};
         }
 
         if (isInput || !this.book || e.isComposing) return;
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'v') {
+          e.preventDefault();
+          this.voiceLibrary.open();
+          return;
+        }
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey &&
             this.editorUI.isOpen && this.editorUI.history.length) {
           e.preventDefault();
@@ -726,6 +733,7 @@ window.ABPlayer = window.ABPlayer || {};
     }
 
     _disposeCurrentBook() {
+      this.voiceLibrary.close();
       this.player.loadTrack(null);
       if (this.book) {
         if (typeof this.book.dispose === 'function') {

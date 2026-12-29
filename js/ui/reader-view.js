@@ -114,6 +114,7 @@ window.ABPlayer = window.ABPlayer || {};
           <div class="welcome-tips">
             <h4>常用功能与快捷键</h4>
             <ul>
+              <li><strong>语音收藏</strong>　划选书页文字后点「收藏语音」，或按 <span class="kbd">V</span> 收藏当前朗读片段。以后直接在左侧「语音收藏」播放，无需重新打开原书。</li>
               <li><strong>直接拖拽</strong>：可将 <code>.epub</code> 文件或整个有声书目录直接拖入本页面任意位置。</li>
               <li><strong>EPUB + 外部有声书联动</strong>：先打开 <code>.epub</code>，再点击顶部「导入配套音频」，若含同名 <code>.srt/.lrc</code> 将自动把时间戳对齐到 EPUB 原文句子上（完整保留插图与日语振假名）。</li>
               <li><strong>边听边改字幕</strong>：按 <span class="kbd">E</span>（或点顶部「✎ 校对字幕」、或 <span class="kbd">Alt+单击</span> 任意句子）直接修改 <code>.srt/.lrc</code> 错字与起止时间，<span class="kbd">Ctrl+S</span> 直接保存回原文件（双击 <code>启动阅读器.bat</code> 打开可享免下载原地覆写）。</li>
